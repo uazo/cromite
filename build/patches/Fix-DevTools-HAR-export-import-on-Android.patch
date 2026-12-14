@@ -1,0 +1,41 @@
+From: Suydev <Suydev@users.noreply.github.com>
+Subject: Fix DevTools HAR export/import on Android
+
+The Android DevTools frontend (enabled by
+Enable-Android-DevTools-Frontend.patch) exposes the Network panel
+Export HAR (download) and Import HAR (upload) buttons.
+
+Export goes through DevToolsSelectFileDialog with extension "har",
+which on Android becomes ACTION_CREATE_DOCUMENT via
+SelectFileDialog.ensureMimeType(".har"). Android's MimeTypeMap has
+no mapping for the "har" extension, so ensureMimeType falls back to
+application/octet-stream. Document providers then save/rename the
+file as a generic binary (e.g. .bin) or refuse it, so the exported
+HAR is not a usable .har file and cannot be picked back on Import.
+
+HAR is JSON: map the "har" extension to application/json so the
+create-document intent and picker matching use a real type.
+
+License: GPL-2.0-or-later - https://spdx.org/licenses/GPL-2.0-or-later.html
+---
+ .../org/chromium/ui/base/SelectFileDialog.java    | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/ui/android/java/src/org/chromium/ui/base/SelectFileDialog.java b/ui/android/java/src/org/chromium/ui/base/SelectFileDialog.java
+--- a/ui/android/java/src/org/chromium/ui/base/SelectFileDialog.java
++++ b/ui/android/java/src/org/chromium/ui/base/SelectFileDialog.java
+@@ -796,6 +796,14 @@ public class SelectFileDialog implements WindowAndroid.IntentCallback, PhotoPick
+         String extension = MimeTypeMap.getFileExtensionFromUrl(type);
+         if (extension.isEmpty()) return "";
+ 
++        // HAR (HTTP Archive) files exported/imported by the DevTools
++        // Network panel are JSON, but Android's MimeTypeMap has no
++        // mapping for the "har" extension. Without this, export falls
++        // back to application/octet-stream and document providers
++        // save/rename the file as a generic binary, breaking both
++        // Export HAR and picking the file back with Import HAR.
++        if (extension.equals("har")) return "application/json";
++
+         String mimeType = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension);
+         if (mimeType != null) return mimeType;
+         return GENERIC_TYPE;
