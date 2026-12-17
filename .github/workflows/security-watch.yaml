@@ -1,11 +1,17 @@
 name: Security Watch
 
-# MANUAL feature-train tool. Since 2026-11-17 this workflow has no schedule:
-# feature (major version) builds are deliberate decisions, fired by hand.
-# Automatic updates are security-only and live in security-layer.yaml.
+# MANUAL LTS-milestone tool. This workflow has no schedule: moving to
+# a new LTS milestone (e.g. 150 -> 160) is a deliberate decision, fired
+# by hand. Automatic updates inside the pinned LTS branch are
+# security-only and live in security-layer.yaml.
+#
+# Changed 2026-12-16 (LTS policy): this used to compare build/RELEASE
+# against the latest Chromium STABLE and fire feature trains. It now
+# compares against the Chromium LTS channel only (Google
+# VersionHistory API, channel=lts).
 
 on:
-  workflow_dispatch:  # manual only since 2026-11-17 -- feature trains are deliberate; automatic security bumps live in security-layer.yaml
+  workflow_dispatch:  # manual only -- LTS milestone moves are deliberate; automatic LTS point updates live in security-layer.yaml
 
 permissions:
   contents: read
@@ -21,70 +27,48 @@ jobs:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
-      - name: Compare current release against latest Chromium stable
+      - name: Compare current release against the Chromium LTS channel
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          CURRENT=$(cat build/RELEASE)
+          CURRENT=$(tr -d '[:space:]' < build/RELEASE)
           CURRENT_MAJOR=$(echo "$CURRENT" | cut -d. -f1)
-          ALL=$(curl -fsSL \
-            'https://chromiumdash.appspot.com/fetch_releases?channel=Stable&platform=Android&num=50' |
-            jq -r '.[].version' | sort -Vu)
 
-          # Security bump: newest point release within our current major.
-          POINT=$(grep "^$CURRENT_MAJOR\." <<<"$ALL" | sort -V | tail -1)
-
-          # Next train: a newer major exists at all.
-          NEXT_MAJOR=$(sort -V <<<"$ALL" | tail -1)
+          LTS=$(curl -fsSL \
+            'https://versionhistory.googleapis.com/v1/chrome/platforms/all/channels/lts/versions/all/releases?filter=endtime=none' |
+            jq -r '.releases[].version' | sort -Vu | tail -1)
+          LTS_MAJOR=$(echo "$LTS" | cut -d. -f1)
 
           echo "current=$CURRENT"
-          echo "point =$POINT"
-          echo "latest=$NEXT_MAJOR"
+          echo "lts    =$LTS"
 
-          if [[ -n "$POINT" && "$(printf '%s\n%s\n' "$CURRENT" "$POINT" | sort -V | tail -1)" != "$CURRENT" ]]; then
-            echo "SECURITY_BUMP=true" >> $GITHUB_ENV
-            echo "TARGET=$POINT" >> $GITHUB_ENV
-            exit 0  # security bumps run regardless of train schedule
-          fi
-
-          LAST_DATE=$(gh api repos/${{ github.repository }}/releases --jq '.[0].published_at' 2>/dev/null || echo "")
-          if [[ -z "$LAST_DATE" ]]; then
-            echo "No prior releases; treating as first train."
-            echo "FIRST_TRAIN=true" >> $GITHUB_ENV
-            echo "TARGET=$NEXT_MAJOR" >> $GITHUB_ENV
+          # Security bump inside the pinned LTS branch: handled
+          # automatically by security-layer.yaml; note it and stop.
+          if [[ "$LTS_MAJOR" == "$CURRENT_MAJOR" ]]; then
+            if [[ "$LTS" != "$CURRENT" ]]; then
+              echo "LTS point release $LTS is newer than the pin $CURRENT -- the Security Layer picks this up automatically. Nothing for Security Watch to do."
+            else
+              echo "Pin matches the serving LTS release. Nothing to do."
+            fi
             exit 0
           fi
-          DAYS=$(( ($(date +%s) - $(date -d "$LAST_DATE" +%s)) / 86400 ))
-          MAJOR=$(echo "$NEXT_MAJOR" | cut -d. -f1)
-          if [[ "$MAJOR" -gt "$CURRENT_MAJOR" && "$DAYS" -ge 42 ]]; then
-            echo "TRAIN_DUE=true" >> $GITHUB_ENV
-            echo "TARGET=$NEXT_MAJOR" >> $GITHUB_ENV
-            echo "Train due: $DAYS days since last release, major $MAJOR available."
-          elif [[ "$MAJOR" -gt "$CURRENT_MAJOR" ]]; then
-            echo "New major $MAJOR exists but train not due ($DAYS < 42 days). Holding."
-          else
-            echo "Up to date. Nothing to do."
-          fi
+
+          # A different LTS milestone is serving: this manual run IS
+          # the deliberate decision to move. Target it.
+          echo "LTS milestone move: $CURRENT -> $LTS (manual run = deliberate decision)"
+          echo "TARGET=$LTS" >> $GITHUB_ENV
+          echo "MILESTONE_MOVE=true" >> $GITHUB_ENV
 
       - name: Open or update tracking issue
-        if: env.SECURITY_BUMP == 'true' || env.TRAIN_DUE == 'true' || env.FIRST_TRAIN == 'true'
+        if: env.MILESTONE_MOVE == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TITLE_PREFIX: 'Chromium update available'
+          TITLE_PREFIX: 'Chromium LTS update available'
         run: |
-          if [[ "${{ env.FIRST_TRAIN }}" == "true" ]]; then
-            KIND="initial build"
-          elif [[ "${{ env.SECURITY_BUMP }}" == "true" ]]; then
-            KIND="security bump"
-          else
-            KIND="6-week train"
-          fi
           BODY=$(cat <<EOF
-          Chromium \`$TARGET\` is available ($KIND).
+          Chromium LTS \`$TARGET\` is the new LTS milestone (deliberate move, fired by hand via Security Watch).
 
-          Fresh checkout, frozen patch stack re-applied, full rebuild, release.
-          The build pipeline has been dispatched automatically. Edit this issue
-          to track any patches that fail to apply.
+          Fresh checkout, patch stack rebase, full rebuild of the one unified build, release. Run Patch Radar against \`$TARGET\` first and fix the stack before dispatching a full build. Edit this issue to track patches that fail to apply.
           EOF
           )
           EXISTING=$(gh issue list --state open --search "$TITLE_PREFIX in:title" --json number --jq '.[0].number' || true)
@@ -94,15 +78,17 @@ jobs:
             gh issue create --title "$TITLE_PREFIX: $TARGET" --body "$BODY"
           fi
 
-      - name: Dispatch build pipeline
-        if: env.SECURITY_BUMP == 'true' || env.TRAIN_DUE == 'true' || env.FIRST_TRAIN == 'true'
+      - name: Dispatch Patch Radar against the new LTS milestone
+        if: env.MILESTONE_MOVE == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh workflow run build-fluorite.yaml \
+          # Radar first: do NOT dispatch a full build on a new milestone
+          # until the patch stack is known to apply. Bump build/RELEASE
+          # only after the radar is clear (or the breakage is fixed).
+          gh workflow run patch-radar.yaml \
             --ref ${{ github.ref_name }} \
-            -f target_os=android -f arch=all -f debug=false \
-            -f resume=true -f push_state=true
+            -f version="$TARGET"
 
   # Snapshot hygiene: keep only the newest build-state snapshot per target.
   # Prevents GHCR bloat from the watchdog's periodic docker commits.

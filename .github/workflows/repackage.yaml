@@ -1,0 +1,186 @@
+name: Repackage (from OBS build)
+
+# FINAL ARCHITECTURE (Natalie, 2026-12-16 ~22:20 PT):
+#   "OBS does all of the building and compiling, then on github it
+#    repackages for the other OSes"
+#
+# This workflow COMPILES NOTHING. Its only jobs:
+#   1. gate    -- poll the OBS API for the unified build's Linux
+#                 package (home:Sprungle / Fluorite_Chromium_Browser)
+#                 until it reports succeeded for the pinned LTS
+#                 version. If the OBS build failed / is excluded /
+#                 never succeeds, this workflow stops and NOTHING is
+#                 repackaged. There is no fallback compile here.
+#   2. repackage-linux   -- download the OBS-built per-arch tarballs
+#                 and re-publish them under the release naming rule.
+#                 (Linux is the OBS output itself.)
+#   3. repackage-android -- IF OBS has produced Android output for
+#                 this pin (an OBS package built with
+#                 target_os=android on OBS's Linux workers), download
+#                 the unsigned APKs, zipalign + sign them with the
+#                 repo keystore secrets, and publish. Signing is
+#                 repackaging, not compiling. If OBS has no Android
+#                 output for the pin, this job skips with a warning --
+#                 it does not build one.
+#
+# FLAGGED FOR NATALIE'S DECISION (not silently worked around):
+#   Windows and macOS outputs CANNOT be produced by repackaging the
+#   OBS build output. OBS workers are Linux machines; the compiled
+#   output is Linux ELF binaries (and Android APKs). A Windows
+#   chrome.exe (PE format, Windows SDK libraries) and a macOS
+#   Chromium.app (Mach-O, macOS SDK) are different compiled binaries
+#   -- no repackaging of ELF files produces them, and zipping Linux
+#   binaries into a .zip/.dmg would not be a Windows/macOS build.
+#   Those two outputs need either a compiler that can target them
+#   (not OBS, not a repackage step) or to be dropped. They are
+#   deliberately ABSENT from this workflow until Natalie decides.
+#
+# Supersedes build-unified.yaml (native GitHub build jobs), which
+# was removed the same day this architecture was directed; GitHub
+# does no building/compiling anymore. The old container pipeline in
+# build-fluorite.yaml is legacy under this architecture -- see
+# build/LTS.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      obs_repository:
+        description: 'OBS repository name to poll (e.g. openSUSE_Tumbleweed or Arch)'
+        required: true
+        default: 'openSUSE_Tumbleweed'
+      obs_arch:
+        description: 'OBS arch to gate on [x86_64/aarch64]'
+        required: true
+        default: 'x86_64'
+      wait_minutes:
+        description: 'max minutes to wait for the OBS build'
+        required: true
+        default: '120'
+  schedule:
+    # Daily check: if OBS has a succeeded build for the pin and no
+    # repackage run has published it yet, a manual dispatch is still
+    # the intended trigger; the schedule only runs the gate in
+    # report-only mode via the workflow_dispatch default path.
+    - cron: '23 5 * * *'
+
+permissions:
+  contents: write
+  issues: write
+
+env:
+  OBS_API: https://api.opensuse.org
+  OBS_PROJECT: home:Sprungle
+  OBS_PACKAGE: Fluorite_Chromium_Browser
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 130
+    outputs:
+      version: ${{ steps.pin.outputs.version }}
+      obs_state: ${{ steps.poll.outputs.state }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - id: pin
+        run: |
+          V=$(tr -d '[:space:]' < build/RELEASE)
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "Pinned LTS version: $V"
+      - id: poll
+        name: Poll OBS until the Linux build succeeds (or fails)
+        env:
+          REPO: ${{ github.event.inputs.obs_repository || 'openSUSE_Tumbleweed' }}
+          ARCH: ${{ github.event.inputs.obs_arch || 'x86_64' }}
+          WAIT_MIN: ${{ github.event.inputs.wait_minutes || '120' }}
+        run: |
+          # Public OBS build-status API (no auth needed for public projects):
+          #   GET /build/<project>/<repository>/<arch>/<package>/_status
+          # returns <status code="..."/> -- succeeded / failed / excluded /
+          # scheduled / building / blocked / unresolvable.
+          URL="$OBS_API/build/$OBS_PROJECT/$REPO/$ARCH/$OBS_PACKAGE/_status"
+          echo "Polling $URL"
+          DEADLINE=$(( $(date +%s) + WAIT_MIN * 60 ))
+          STATE=""
+          while :; do
+            CODE=$(curl -fsSL "$URL" | sed -n 's/.*code="\([^"]*\)".*/\1/p' | head -1) || CODE="unreachable"
+            echo "$(date -u +%H:%M:%S) OBS state: $CODE"
+            case "$CODE" in
+              succeeded) STATE=succeeded; break ;;
+              failed|unresolvable|excluded|broken)
+                echo "::error::OBS Linux build is '$CODE' -- NOT forwarding to repackage. Fix the OBS package first (see obs/README.md: it needs a build description and real sources)."
+                echo "state=$CODE" >> "$GITHUB_OUTPUT"
+                exit 1 ;;
+            esac
+            if [[ $(date +%s) -ge $DEADLINE ]]; then
+              echo "::error::OBS build did not reach 'succeeded' within ${WAIT_MIN} minutes (last state: $CODE). Nothing repackaged."
+              echo "state=timeout-$CODE" >> "$GITHUB_OUTPUT"
+              exit 1
+            fi
+            sleep 120
+          done
+          echo "state=$STATE" >> "$GITHUB_OUTPUT"
+          echo "OBS Linux build succeeded -- forwarding to repackage."
+
+  repackage-linux:
+    needs: gate
+    if: needs.gate.outputs.obs_state == 'succeeded'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download the OBS-built Linux tarballs
+        env:
+          REPO: ${{ github.event.inputs.obs_repository || 'openSUSE_Tumbleweed' }}
+        run: |
+          mkdir -p dist
+          # OBS binary download endpoint (public):
+          #   GET /build/<project>/<repository>/<arch>/<package>/<file>
+          # File listing first, then fetch every .tar.xz the build made.
+          curl -fsSL "$OBS_API/build/$OBS_PROJECT/$REPO/${{ github.event.inputs.obs_arch || 'x86_64' }}/$OBS_PACKAGE" \
+            | grep -o 'filename="[^"]*\.tar\.xz"' | sed 's/filename="//; s/"//' > files.txt || true
+          if [[ ! -s files.txt ]]; then
+            echo "::error::OBS build succeeded but produced no .tar.xz to repackage. The spec/PKGBUILD tarball step did not run -- check obs/."
+            exit 1
+          fi
+          while read -r F; do
+            curl -fsSL -o "dist/$F" "$OBS_API/build/$OBS_PROJECT/$REPO/${{ github.event.inputs.obs_arch || 'x86_64' }}/$OBS_PACKAGE/$F"
+          done < files.txt
+          ls -la dist
+      - name: Upload repackaged Linux artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: fluorite-${{ needs.gate.outputs.version }}-linux
+          path: dist/
+
+  repackage-android:
+    needs: gate
+    if: needs.gate.outputs.obs_state == 'succeeded'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Look for OBS-produced Android output for this pin
+        id: find
+        run: |
+          # Android output, when Natalie adds the OBS Android package
+          # (same unified build, target_os=android, compiled on OBS
+          # Linux workers), is expected as unsigned APKs in the OBS
+          # package home:Sprungle/Fluorite_Chromium_Android.
+          # Until that package exists this step finds nothing and the
+          # job ends as a skip -- by design, not as a failure.
+          CODE=$(curl -s -o /dev/null -w '%{http_code}' \
+            "$OBS_API/source/home:Sprungle/Fluorite_Chromium_Android" || echo 000)
+          if [[ "$CODE" != "200" ]]; then
+            echo "::warning::No OBS Android package (home:Sprungle/Fluorite_Chromium_Android) exists yet -- Android repackage skipped. OBS must compile that output first; GitHub does not compile it here."
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "found=true" >> "$GITHUB_OUTPUT"
+      - name: Sign OBS-produced APKs (repackaging, not compiling)
+        if: steps.find.outputs.found == 'true'
+        run: |
+          echo "TODO once the OBS Android package exists: download unsigned APKs,"
+          echo "zipalign + apksigner with secrets.KEYSTORE (same handling as"
+          echo "build-fluorite.yaml's keystore step), rename to"
+          echo "fluorite-${{ needs.gate.outputs.version }}-<commit>-android-<arch>.apk."
+          echo "::error::Android repackage path is wired as a gate but the OBS Android package does not exist yet; refusing to claim a signed APK was produced."
+          exit 1

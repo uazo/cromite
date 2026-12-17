@@ -1,14 +1,28 @@
 name: Patch Radar
 
-# Pre-flight breakage detection. Weekly: dry-run every patch against the NEWEST
-# Chromium stable major and report which patches will break BEFORE train day.
+# Pre-flight breakage detection for the LTS pin. Dry-run every patch in
+# the unified stack against the Chromium version pinned in
+# build/RELEASE (the LTS version) and report which patches break
+# BEFORE a build train is dispatched on that pin.
 #
-# Uses a blob-filtered partial clone + sparse-checkout of only patch-referenced
-# paths, so the whole check costs minutes instead of a full 25GB checkout.
-# Replaces the superpatch dependency entirely.
+# Uses a blob-filtered partial clone + sparse-checkout of only
+# patch-referenced paths, so the whole check costs minutes instead of
+# a full 25GB checkout.
+#
+# Changed 2026-12-16 (LTS policy): the radar target used to be the
+# NEWEST Stable major. It is now the pinned LTS version itself -- the
+# only question that matters is whether the stack applies to the tree
+# we are actually going to build. An optional `version` input dry-runs
+# against a different version (e.g. a candidate future LTS milestone)
+# without changing the pin.
 
 on:
-  workflow_dispatch:  # manual only since 2026-11-17 -- radar serves deliberate feature jumps; automatic updates are security-only
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Chromium version to test (default: build/RELEASE, the LTS pin)'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -21,19 +35,15 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
-      - name: Determine next Chromium major
+      - name: Determine radar target (the LTS pin)
         id: ver
         run: |
-          CURRENT_MAJOR=$(cut -d. -f1 build/RELEASE)
-          NEXT=$(curl -fsSL \
-            'https://chromiumdash.appspot.com/fetch_releases?channel=Stable&platform=Android&num=50' |
-            jq -r '.[].version' | sort -Vu | awk -F. -v cur="$CURRENT_MAJOR" '$1 > cur' | tail -1)
-          [[ -n "$NEXT" ]] || { echo "No newer major than $CURRENT_MAJOR — radar clear."; exit 0; }
-          echo "next=$NEXT" >> $GITHUB_OUTPUT
-          echo "Radar target: $NEXT (current: $CURRENT_MAJOR)"
+          TARGET="${{ github.event.inputs.version }}"
+          [[ -n "$TARGET" ]] || TARGET=$(tr -d '[:space:]' < build/RELEASE)
+          echo "next=$TARGET" >> $GITHUB_OUTPUT
+          echo "Radar target: $TARGET (LTS pin in build/RELEASE)"
 
       - name: Partial clone chromium at ${{ steps.ver.outputs.next }}
-        if: steps.ver.outputs.next != ''
         run: |
           GIT_LFS_SKIP_SMUDGE=1 git clone \
             --filter=blob:none --no-checkout --depth 1 \
@@ -41,7 +51,6 @@ jobs:
             https://chromium.googlesource.com/chromium/src.git chromium
 
       - name: Sparse-checkout patch-referenced paths
-        if: steps.ver.outputs.next != ''
         working-directory: chromium
         run: |
           # Collect every a/ or b/ path named in every patch; skip /dev/null.
@@ -59,7 +68,6 @@ jobs:
           git checkout ${{ steps.ver.outputs.next }}
 
       - name: Dry-run every patch
-        if: steps.ver.outputs.next != ''
         id: scan
         run: |
           FAILED=()
@@ -80,7 +88,7 @@ jobs:
           done < build/cromite_patches_list.txt
 
           {
-            echo "## Patch radar — Chromium ${{ steps.ver.outputs.next }}"
+            echo "## Patch radar — Chromium ${{ steps.ver.outputs.next }} (LTS pin)"
             echo ""
             echo "**$TOTAL** patches scanned, **${#FAILED[@]}** predicted to fail."
           } >> $GITHUB_STEP_SUMMARY
@@ -96,16 +104,16 @@ jobs:
           } >> $GITHUB_OUTPUT
 
       - name: Open or update radar issue
-        if: steps.ver.outputs.next != '' && steps.scan.outputs.count != '0'
+        if: steps.scan.outputs.count != '0'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TITLE="Patch radar: ${{ steps.scan.outputs.count }} patch(es) break on ${{ steps.ver.outputs.next }}"
           BODY=$(cat <<EOF
-          Predicted patch failures against Chromium \`${{ steps.ver.outputs.next }}\`
+          Predicted patch failures against Chromium \`${{ steps.ver.outputs.next }}\` (the pinned LTS version)
           (\`${{ steps.scan.outputs.count }}/${{ steps.scan.outputs.total }}\` of the stack).
 
-          Fix these **before** the next train picks this major:
+          Fix these **before** dispatching a build on this pin:
 
           ${{ steps.scan.outputs.list }}
 
@@ -120,9 +128,9 @@ jobs:
           fi
 
       - name: Radar clear — close stale issue
-        if: steps.ver.outputs.next == '' || steps.scan.outputs.count == '0'
+        if: steps.scan.outputs.count == '0'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           EXISTING=$(gh issue list --state open --search "Patch radar in:title" --json number --jq '.[0].number' || true)
-          [[ -n "$EXISTING" ]] && gh issue close "$EXISTING" -c "Radar clear — all patches apply." || true
+          [[ -n "$EXISTING" ]] && gh issue close "$EXISTING" -c "Radar clear — all patches apply to the LTS pin." || true
