@@ -1,0 +1,145 @@
+name: Security Layer
+
+# LTS security updates ONLY, as their own layer. Weekly check: has the
+# Chromium LTS channel published a newer point release inside the branch
+# Fluorite is pinned to (150.0.7871.x)? LTS point releases are
+# security-only refreshes -- no feature changes. If one exists,
+# build/RELEASE is bumped to it, a tracking issue is opened/updated, and
+# the unified build is dispatched.
+#
+# The LTS channel source of truth is Google's VersionHistory API:
+#   https://versionhistory.googleapis.com/v1/chrome/platforms/all/channels/lts/versions/all/releases?filter=endtime=none
+# returns the currently-serving LTS release(s). (Verified 2026-12-16:
+# exactly one serving release, 150.0.7871.290.)
+#
+# A new LTS MILESTONE (e.g. LTS moving 150 -> 160) is never taken here:
+# that is a deliberate, manual decision (see security-watch.yaml), and
+# this workflow opens an issue and stops instead.
+#
+# Supersedes the pre-2026-12-16 behaviour, which tracked the newest
+# point release of whatever Stable major was pinned.
+
+on:
+  schedule:
+    - cron: '37 4 * * 1'  # Mondays ~04:37 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+  actions: write
+
+jobs:
+  security-layer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Find the newest LTS security refresh inside our branch
+        id: sec
+        run: |
+          CURRENT=$(tr -d '[:space:]' < build/RELEASE)
+          BRANCH=$(echo "$CURRENT" | cut -d. -f1-3)   # e.g. 150.0.7871
+          MAJOR=$(echo "$CURRENT" | cut -d. -f1)
+
+          LTS_JSON=$(curl -fsSL \
+            'https://versionhistory.googleapis.com/v1/chrome/platforms/all/channels/lts/versions/all/releases?filter=endtime=none')
+          LTS=$(echo "$LTS_JSON" | jq -r '.releases[].version' | sort -Vu | tail -1)
+          LTS_MAJOR=$(echo "$LTS" | cut -d. -f1)
+
+          echo "current=$CURRENT"
+          echo "pinned-branch=$BRANCH"
+          echo "lts-serving=$LTS"
+
+          echo "current=$CURRENT" >> "$GITHUB_OUTPUT"
+          echo "lts=$LTS" >> "$GITHUB_OUTPUT"
+
+          if [[ "$LTS_MAJOR" != "$MAJOR" ]]; then
+            # The LTS channel itself moved to a new milestone. Deliberate
+            # decision territory -- do not auto-bump across milestones.
+            echo "milestone_moved=true" >> "$GITHUB_OUTPUT"
+            echo "update=false" >> "$GITHUB_OUTPUT"
+            echo "LTS channel moved: pinned major $MAJOR, channel now serves $LTS. Opening an issue; no auto-bump."
+            exit 0
+          fi
+
+          if [[ -n "$LTS" && "$LTS" != "$CURRENT" && "$(printf '%s\n%s\n' "$CURRENT" "$LTS" | sort -V | tail -1)" == "$LTS" ]]; then
+            echo "update=true" >> "$GITHUB_OUTPUT"
+            echo "milestone_moved=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "update=false" >> "$GITHUB_OUTPUT"
+            echo "milestone_moved=false" >> "$GITHUB_OUTPUT"
+            echo "No LTS security refresh available. Nothing to do."
+          fi
+
+      - name: Bump build/RELEASE to the LTS security refresh
+        if: steps.sec.outputs.update == 'true'
+        env:
+          LATEST: ${{ steps.sec.outputs.lts }}
+        run: |
+          echo "$LATEST" > build/RELEASE
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add build/RELEASE
+          git commit -m "LTS security update: $LATEST"
+          git push
+
+      - name: Open or update the security tracking issue
+        if: steps.sec.outputs.update == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LATEST: ${{ steps.sec.outputs.lts }}
+          CURRENT: ${{ steps.sec.outputs.current }}
+        run: |
+          TITLE="LTS security update: $LATEST"
+          BODY=$(cat <<EOF
+          Chromium \`$LATEST\` is a security refresh inside the LTS branch Fluorite already tracks (\`$CURRENT\` -> \`$LATEST\`). No feature changes, no milestone change.
+
+          build/RELEASE has been bumped by the Security Layer and the unified build dispatched automatically. Edit this issue to track any patches that fail to apply.
+          EOF
+          )
+          EXISTING=$(gh issue list --state open --search "LTS security update in:title" --json number --jq '.[0].number' || true)
+          if [[ -n "$EXISTING" ]]; then
+            gh issue edit "$EXISTING" --title "$TITLE" --body "$BODY"
+          else
+            gh issue create --title "$TITLE" --body "$BODY"
+          fi
+
+      - name: LTS milestone moved -- open a decision issue, do not build
+        if: steps.sec.outputs.milestone_moved == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LTS: ${{ steps.sec.outputs.lts }}
+          CURRENT: ${{ steps.sec.outputs.current }}
+        run: |
+          TITLE="LTS channel moved: $LTS available"
+          BODY=$(cat <<EOF
+          The Chromium LTS channel now serves \`$LTS\`, a new milestone. Fluorite is pinned to \`$CURRENT\`.
+
+          Moving to a new LTS milestone is a deliberate decision (patch-stack rebase + full rebuild of the one unified build). The Security Layer has NOT bumped build/RELEASE and has NOT dispatched a build. Use Security Watch when the move is wanted.
+          EOF
+          )
+          EXISTING=$(gh issue list --state open --search "LTS channel moved in:title" --json number --jq '.[0].number' || true)
+          if [[ -n "$EXISTING" ]]; then
+            gh issue edit "$EXISTING" --title "$TITLE" --body "$BODY"
+          else
+            gh issue create --title "$TITLE" --body "$BODY"
+          fi
+
+      - name: Forward to OBS, then repackage
+        if: steps.sec.outputs.update == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Architecture (2026-12-16): OBS does all compiling; GitHub
+          # only repackages. An LTS point bump therefore means:
+          #   1. the OBS package (home:Sprungle/Fluorite_Chromium_Browser)
+          #      picks up the new build/RELEASE through its SCM sync
+          #      and compiles it -- OBS rebuilds on source change.
+          #   2. the repackage workflow gates on that OBS build
+          #      succeeding and only then repackages its output.
+          # GitHub compiles nothing here.
+          gh workflow run repackage.yaml \
+            --ref ${{ github.ref_name }}

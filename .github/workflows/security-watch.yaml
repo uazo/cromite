@@ -1,0 +1,126 @@
+name: Security Watch
+
+# MANUAL LTS-milestone tool. This workflow has no schedule: moving to
+# a new LTS milestone (e.g. 150 -> 160) is a deliberate decision, fired
+# by hand. Automatic updates inside the pinned LTS branch are
+# security-only and live in security-layer.yaml.
+#
+# Changed 2026-12-16 (LTS policy): this used to compare build/RELEASE
+# against the latest Chromium STABLE and fire feature trains. It now
+# compares against the Chromium LTS channel only (Google
+# VersionHistory API, channel=lts).
+
+on:
+  workflow_dispatch:  # manual only -- LTS milestone moves are deliberate; automatic LTS point updates live in security-layer.yaml
+
+permissions:
+  contents: read
+  issues: write
+  actions: write
+  packages: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Compare current release against the Chromium LTS channel
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          CURRENT=$(tr -d '[:space:]' < build/RELEASE)
+          CURRENT_MAJOR=$(echo "$CURRENT" | cut -d. -f1)
+
+          LTS=$(curl -fsSL \
+            'https://versionhistory.googleapis.com/v1/chrome/platforms/all/channels/lts/versions/all/releases?filter=endtime=none' |
+            jq -r '.releases[].version' | sort -Vu | tail -1)
+          LTS_MAJOR=$(echo "$LTS" | cut -d. -f1)
+
+          echo "current=$CURRENT"
+          echo "lts    =$LTS"
+
+          # Security bump inside the pinned LTS branch: handled
+          # automatically by security-layer.yaml; note it and stop.
+          if [[ "$LTS_MAJOR" == "$CURRENT_MAJOR" ]]; then
+            if [[ "$LTS" != "$CURRENT" ]]; then
+              echo "LTS point release $LTS is newer than the pin $CURRENT -- the Security Layer picks this up automatically. Nothing for Security Watch to do."
+            else
+              echo "Pin matches the serving LTS release. Nothing to do."
+            fi
+            exit 0
+          fi
+
+          # A different LTS milestone is serving: this manual run IS
+          # the deliberate decision to move. Target it.
+          echo "LTS milestone move: $CURRENT -> $LTS (manual run = deliberate decision)"
+          echo "TARGET=$LTS" >> $GITHUB_ENV
+          echo "MILESTONE_MOVE=true" >> $GITHUB_ENV
+
+      - name: Open or update tracking issue
+        if: env.MILESTONE_MOVE == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TITLE_PREFIX: 'Chromium LTS update available'
+        run: |
+          BODY=$(cat <<EOF
+          Chromium LTS \`$TARGET\` is the new LTS milestone (deliberate move, fired by hand via Security Watch).
+
+          Fresh checkout, patch stack rebase, full rebuild of the one unified build, release. Run Patch Radar against \`$TARGET\` first and fix the stack before dispatching a full build. Edit this issue to track patches that fail to apply.
+          EOF
+          )
+          EXISTING=$(gh issue list --state open --search "$TITLE_PREFIX in:title" --json number --jq '.[0].number' || true)
+          if [[ -n "$EXISTING" ]]; then
+            gh issue edit "$EXISTING" --title "$TITLE_PREFIX: $TARGET" --body "$BODY"
+          else
+            gh issue create --title "$TITLE_PREFIX: $TARGET" --body "$BODY"
+          fi
+
+      - name: Dispatch Patch Radar against the new LTS milestone
+        if: env.MILESTONE_MOVE == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Radar first: do NOT dispatch a full build on a new milestone
+          # until the patch stack is known to apply. Bump build/RELEASE
+          # only after the radar is clear (or the breakage is fixed).
+          gh workflow run patch-radar.yaml \
+            --ref ${{ github.ref_name }} \
+            -f version="$TARGET"
+
+  # Snapshot hygiene: keep only the newest build-state snapshot per target.
+  # Prevents GHCR bloat from the watchdog's periodic docker commits.
+  cleanup-snapshots:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Prune old snap-* image versions
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          OWNER_LC: ${{ github.repository_owner }}
+        run: |
+          OWNER_LC=$(echo "$OWNER_LC" | tr '[:upper:]' '[:lower:]')
+          PKG="fluorite%2Fbuilder"
+          ALL=$(gh api --paginate "/users/$OWNER_LC/packages/container/$PKG/versions" | jq -s 'map(.[])')
+
+          echo "$ALL" | jq -c '.[]' | while read -r V; do
+            TAGS=$(jq -r '.metadata.container.tags | join(",")' <<<"$V")
+            case "$TAGS" in
+              *snap-*)
+                TARGET=$(echo "$TAGS" | tr ',' '\n' | grep -o 'snap-.*' | head -1 | cut -d- -f2-)
+                UPDATED=$(jq -r '.updated_at' <<<"$V")
+                echo "$TARGET|$UPDATED|$(jq -r .id <<<"$V")"
+                ;;
+            esac
+          done | sort -t'|' -k1,1 -k2,2r > /tmp/snaps.txt
+
+          KEEP_IDS=$(awk -F'|' '!seen[$1]++ {print $3}' /tmp/snaps.txt)
+          DELETED=0
+          while IFS='|' read -r TARGET UPDATED ID; do
+            if ! grep -qx "$ID" <<<"$KEEP_IDS"; then
+              gh api -X DELETE "/users/$OWNER_LC/packages/container/$PKG/versions/$ID" && DELETED=$((DELETED+1))
+            fi
+          done < /tmp/snaps.txt
+          echo "Pruned $DELETED old snapshot(s); kept newest per target."
