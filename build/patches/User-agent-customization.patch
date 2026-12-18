@@ -20,13 +20,12 @@ License: GPL-3.0-only - https://spdx.org/licenses/GPL-3.0-only.html
  .../init/ChromeBrowserInitializer.java        |   3 +
  .../PrivacyPreferencesManagerImpl.java        |  42 ++++
  .../settings/UserAgentPreferences.java        | 189 ++++++++++++++++++
- .../chromium/chrome/browser/tab/TabImpl.java  |  64 +++++-
+ .../chromium/chrome/browser/tab/TabImpl.java  |  59 +++++-
  .../chromium/chrome/browser/tab/TabUtils.java |   8 +-
  .../browser/android/content/content_utils.cc  |  29 +++
  .../preferences/browser_prefs_android.cc      |   7 +
- .../privacy_preferences_manager_impl.cc       | 126 ++++++++++++
- ...ktop_site_web_contents_observer_android.cc |  11 +
- ...sktop_site_web_contents_observer_android.h |   2 +
+ .../privacy_preferences_manager_impl.cc       | 110 ++++++++++
+ ...ktop_site_web_contents_observer_android.cc |  12 ++
  .../preferences/ChromePreferenceKeys.java     |   2 -
  .../settings/PrivacyPreferencesManager.java   |   8 +
  .../org/chromium/chrome/browser/tab/Tab.java  |   2 +
@@ -42,9 +41,9 @@ License: GPL-3.0-only - https://spdx.org/licenses/GPL-3.0-only.html
  .../navigation_controller_android.h           |   1 +
  .../renderer_host/render_process_host_impl.cc |   1 +
  .../browser/web_contents/web_contents_impl.cc |   6 +-
- .../framehost/NavigationControllerImpl.java   |  17 +-
+ .../framehost/NavigationControllerImpl.java   |   3 +-
  content/renderer/render_thread_impl.cc        |   1 -
- 34 files changed, 805 insertions(+), 24 deletions(-)
+ 33 files changed, 776 insertions(+), 17 deletions(-)
  create mode 100644 chrome/android/java/res/layout/custom_useragent_preferences.xml
  create mode 100644 chrome/android/java/res/xml/useragent_preferences.xml
  create mode 100644 chrome/android/java/src/org/chromium/chrome/browser/settings/UserAgentPreferences.java
@@ -54,7 +53,7 @@ License: GPL-3.0-only - https://spdx.org/licenses/GPL-3.0-only.html
 diff --git a/base/base_switches.h b/base/base_switches.h
 --- a/base/base_switches.h
 +++ b/base/base_switches.h
-@@ -193,6 +193,8 @@ inline constexpr char kPackageName[] = "package-name";
+@@ -198,6 +198,8 @@ inline constexpr char kPackageName[] = "package-name";
  inline constexpr char kPackageVersionName[] = "package-version-name";
  #endif
  
@@ -66,7 +65,7 @@ diff --git a/base/base_switches.h b/base/base_switches.h
 diff --git a/chrome/android/chrome_java_resources.gni b/chrome/android/chrome_java_resources.gni
 --- a/chrome/android/chrome_java_resources.gni
 +++ b/chrome/android/chrome_java_resources.gni
-@@ -676,6 +676,8 @@ chrome_java_resources = [
+@@ -696,6 +696,8 @@ chrome_java_resources = [
    "java/res/xml/search_widget_info.xml",
    "java/res/xml/tracing_preferences.xml",
    "java/res/xml/unified_account_settings_preferences.xml",
@@ -78,7 +77,7 @@ diff --git a/chrome/android/chrome_java_resources.gni b/chrome/android/chrome_ja
 diff --git a/chrome/android/chrome_java_sources.gni b/chrome/android/chrome_java_sources.gni
 --- a/chrome/android/chrome_java_sources.gni
 +++ b/chrome/android/chrome_java_sources.gni
-@@ -982,6 +982,7 @@ chrome_java_sources = [
+@@ -1002,6 +1002,7 @@ chrome_java_sources = [
    "java/src/org/chromium/chrome/browser/payments/ui/DimmingDialog.java",
    "java/src/org/chromium/chrome/browser/payments/ui/LineItem.java",
    "java/src/org/chromium/chrome/browser/payments/ui/PaymentAppComparator.java",
@@ -200,7 +199,7 @@ new file mode 100644
 diff --git a/chrome/android/java/res/xml/main_preferences.xml b/chrome/android/java/res/xml/main_preferences.xml
 --- a/chrome/android/java/res/xml/main_preferences.xml
 +++ b/chrome/android/java/res/xml/main_preferences.xml
-@@ -148,6 +148,11 @@ found in the LICENSE file.
+@@ -128,6 +128,11 @@ found in the LICENSE file.
          android:key="content_settings"
          android:order="27"
          android:title="@string/prefs_site_settings"/>
@@ -245,10 +244,10 @@ new file mode 100644
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/app/ChromeActivity.java b/chrome/android/java/src/org/chromium/chrome/browser/app/ChromeActivity.java
 --- a/chrome/android/java/src/org/chromium/chrome/browser/app/ChromeActivity.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/app/ChromeActivity.java
-@@ -2901,7 +2901,10 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
+@@ -3210,7 +3210,10 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
                      profile, currentTab.getUrl(), usingDesktopUserAgent);
              // Use TabUtils.switchUserAgent() instead of Tab.reload(). Because we need to reload
-             // with LoadOriginalRequestURL. See http://crbug/1418587 for details.
+             // with LoadOriginalRequestURL. See http://crbug.com/40894824 for details.
 -            TabUtils.switchUserAgent(currentTab, usingDesktopUserAgent);
 +            TabUtils.switchUserAgent(
 +                    currentTab,
@@ -285,8 +284,8 @@ diff --git a/chrome/android/java/src/org/chromium/chrome/browser/init/ChromeBrow
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/privacy/settings/PrivacyPreferencesManagerImpl.java b/chrome/android/java/src/org/chromium/chrome/browser/privacy/settings/PrivacyPreferencesManagerImpl.java
 --- a/chrome/android/java/src/org/chromium/chrome/browser/privacy/settings/PrivacyPreferencesManagerImpl.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/privacy/settings/PrivacyPreferencesManagerImpl.java
-@@ -230,6 +230,41 @@ public class PrivacyPreferencesManagerImpl implements PrivacyPreferencesManager
-         return getCrashUploadPermittedSupplier();
+@@ -247,6 +247,41 @@ public class PrivacyPreferencesManagerImpl implements PrivacyPreferencesManager
+         return value;
      }
  
 +    @Override
@@ -324,13 +323,13 @@ diff --git a/chrome/android/java/src/org/chromium/chrome/browser/privacy/setting
 +        PrivacyPreferencesManagerImplJni.get().setDesktopModeViewportMetaEnabled(enabled);
 +    }
 +
-     @NativeMethods
-     public interface Natives {
-         boolean isMetricsReportingEnabled();
-@@ -237,5 +272,12 @@ public class PrivacyPreferencesManagerImpl implements PrivacyPreferencesManager
-         void setMetricsReportingEnabled(boolean enabled);
- 
+     void setNativeInitializedForTesting(boolean initialized) {
+         mNativeInitialized = initialized;
+     }
+@@ -260,5 +295,12 @@ public class PrivacyPreferencesManagerImpl implements PrivacyPreferencesManager
          boolean isMetricsReportingDisabledByPolicy();
+ 
+         boolean shouldUseMetricsChoiceRestructure();
 +        void updateOverrideUserAgent();
 +        boolean isOverrideUserAgentEnabled(boolean desktopMode);
 +        void setOverrideUserAgentEnabled(boolean enabled, boolean desktopMode);
@@ -537,37 +536,36 @@ new file mode 100644
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/tab/TabImpl.java b/chrome/android/java/src/org/chromium/chrome/browser/tab/TabImpl.java
 --- a/chrome/android/java/src/org/chromium/chrome/browser/tab/TabImpl.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/tab/TabImpl.java
-@@ -82,6 +82,9 @@ import org.chromium.components.autofill.AutofillProvider;
+@@ -95,6 +95,9 @@ import org.chromium.components.autofill.AutofillProvider;
  import org.chromium.components.autofill.AutofillProviderUMA;
  import org.chromium.components.autofill.AutofillSelectionActionMenuDelegate;
  import org.chromium.components.autofill.AutofillSelectionMenuItemHelper;
 +import org.chromium.components.content_settings.ContentSetting;
 +import org.chromium.components.content_settings.ContentSettingsType;
 +import org.chromium.components.browser_ui.site_settings.WebsitePreferenceBridge;
+ import org.chromium.components.autofill.BrowserSelectionActionMenuDelegate;
  import org.chromium.components.dom_distiller.core.DomDistillerUrlUtils;
  import org.chromium.components.embedder_support.contextmenu.ContextMenuPopulatorFactory;
- import org.chromium.components.embedder_support.util.UrlConstants;
-@@ -128,6 +131,9 @@ import org.chromium.chrome.browser.preferences.Pref;
- import org.chromium.chrome.browser.profiles.ProfileManager;
+@@ -111,6 +114,8 @@ import org.chromium.components.tabs.DetachReason;
+ import org.chromium.components.tabs.TabAlert;
+ import org.chromium.components.url_formatter.UrlFormatter;
  import org.chromium.components.user_prefs.UserPrefs;
- 
 +import org.chromium.content_public.browser.NavigationController;
 +import org.chromium.components.embedder_support.util.UrlUtilities;
-+
- /**
-  * Implementation of the interface {@link Tab}. Contains and manages a {@link ContentView}. This
-  * class is not intended to be extended.
-@@ -2381,9 +2387,6 @@ class TabImpl implements Tab {
+ import org.chromium.content_public.browser.LoadUrlParams;
+ import org.chromium.content_public.browser.NavigationHandle;
+ import org.chromium.content_public.browser.SelectionPopupController;
+@@ -2569,9 +2574,6 @@ class TabImpl implements Tab, TabInternal {
              }
  
              if (mWebContents != null) {
 -                // Invoke switchUserAgentIfNeeded() from restoreIfNeeded() instead of loadIfNeeded()
 -                // to avoid reload without explicit user intent.
 -                switchUserAgentIfNeeded();
-                 mWebContents.getNavigationController().loadIfNecessary();
-             }
-             mIsBeingRestored = true;
-@@ -2783,6 +2786,11 @@ class TabImpl implements Tab {
+                 var navigationController = mWebContents.getNavigationController();
+                 if (navigationController != null) {
+                     navigationController.loadIfNecessary();
+@@ -3051,6 +3053,11 @@ class TabImpl implements Tab, TabInternal {
              url = webContents.getVisibleUrl();
          }
  
@@ -579,21 +577,13 @@ diff --git a/chrome/android/java/src/org/chromium/chrome/browser/tab/TabImpl.jav
          boolean shouldRequestDesktopSite =
                  DesktopSiteUtils.shouldOverrideDesktopSite(mProfile, url, getContext());
  
-@@ -2814,7 +2822,7 @@ class TabImpl implements Tab {
-         }
-         boolean usingDesktopUserAgent =
-                 getWebContents().getNavigationController().getUseDesktopUserAgent();
--        TabUtils.switchUserAgent(this, /* switchToDesktop= */ !usingDesktopUserAgent);
-+        TabUtils.switchUserAgent(this, /* switchToDesktop= */ !usingDesktopUserAgent, /* forcedByUser= */ false);
+@@ -3073,6 +3080,50 @@ class TabImpl implements Tab, TabInternal {
+                 "Android.RequestDesktopSite.UseDesktopUserAgent", value);
      }
  
-     /** Sets the TabLaunchType for tabs launched with an unset launch type. */
-@@ -3009,6 +3017,54 @@ class TabImpl implements Tab {
-         return mImportance;
-     }
- 
-+    int overrideUserAgentWhenUnFrozen = (int)UserAgentOverrideOption.INHERIT;
++    int overrideUserAgentWhenUnFrozen = (int) UserAgentOverrideOption.INHERIT;
 +
++    @Override
 +    public void SetOverrideUserAgent(boolean usingDesktopUserAgent, boolean forcedByUser) {
 +        WebContents webContents = this.getWebContents();
 +
@@ -602,8 +592,7 @@ diff --git a/chrome/android/java/src/org/chromium/chrome/browser/tab/TabImpl.jav
 +            if (webContents == null && this.getPendingLoadParams() != null) {
 +                url = UrlFormatter.fixupUrl(this.getPendingLoadParams().getUrl());
 +            }
-+            if (UrlUtilities.isInternalScheme(url) == true)
-+                usingDesktopUserAgent = false;
++            if (UrlUtilities.isInternalScheme(url)) usingDesktopUserAgent = false;
 +        }
 +
 +        if (forcedByUser) {
@@ -612,11 +601,9 @@ diff --git a/chrome/android/java/src/org/chromium/chrome/browser/tab/TabImpl.jav
 +            @ContentSetting
 +            int contentSetting = WebsitePreferenceBridge.getContentSetting(
 +                    mProfile, ContentSettingsType.REQUEST_DESKTOP_SITE, url, url);
-+            if (!usingDesktopUserAgent
-+                  && contentSetting != ContentSetting.BLOCK) {
++            if (!usingDesktopUserAgent && contentSetting != ContentSetting.BLOCK) {
 +                tabUserAgent = TabUserAgent.MOBILE;
-+            } else if (usingDesktopUserAgent
-+                  && contentSetting != ContentSetting.ALLOW) {
++            } else if (usingDesktopUserAgent && contentSetting != ContentSetting.ALLOW) {
 +                tabUserAgent = TabUserAgent.DESKTOP;
 +            }
 +
@@ -624,29 +611,36 @@ diff --git a/chrome/android/java/src/org/chromium/chrome/browser/tab/TabImpl.jav
 +        }
 +
 +        if (webContents != null) {
-+            ContentUtils.setUserAgentOverride(webContents, /*forcedByUser*/ true);
++            ContentUtils.setUserAgentOverride(webContents, /* forcedByUser= */ true);
 +
 +            NavigationController navigationController = webContents.getNavigationController();
 +            navigationController.setUseDesktopUserAgent(
-+                usingDesktopUserAgent, !this.isNativePage(), /*skipOnInitialNavigation*/ false);
-+        }
-+        else if (this.getPendingLoadParams() != null) {
++                    usingDesktopUserAgent, !this.isNativePage(), /* skipOnInitialNavigation= */ false);
++        } else if (this.getPendingLoadParams() != null) {
 +            if (usingDesktopUserAgent) {
-+                this.getPendingLoadParams().setOverrideUserAgent((int)UserAgentOverrideOption.TRUE);
-+            }
-+            else {
-+                this.getPendingLoadParams().setOverrideUserAgent((int)UserAgentOverrideOption.FALSE);
++                this.getPendingLoadParams().setOverrideUserAgent((int) UserAgentOverrideOption.TRUE);
++            } else {
++                this.getPendingLoadParams().setOverrideUserAgent((int) UserAgentOverrideOption.FALSE);
 +            }
 +        }
 +    }
 +
-     @NativeMethods
-     @VisibleForTesting(otherwise = VisibleForTesting.PACKAGE_PRIVATE)
-     public interface Natives {
+     private void switchUserAgentIfNeeded() {
+         if (calculateUserAgentOverrideOption(null) == UserAgentOverrideOption.INHERIT
+                 || getWebContents() == null
+@@ -3082,7 +3133,7 @@ class TabImpl implements Tab, TabInternal {
+         }
+         boolean usingDesktopUserAgent =
+                 getWebContents().getNavigationController().getUseDesktopUserAgent();
+-        TabUtils.switchUserAgent(this, /* switchToDesktop= */ !usingDesktopUserAgent);
++        TabUtils.switchUserAgent(this, /* switchToDesktop= */ !usingDesktopUserAgent, /* forcedByUser= */ false);
+     }
+ 
+     /** Sets the TabLaunchType for tabs launched with an unset launch type. */
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/tab/TabUtils.java b/chrome/android/java/src/org/chromium/chrome/browser/tab/TabUtils.java
 --- a/chrome/android/java/src/org/chromium/chrome/browser/tab/TabUtils.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/tab/TabUtils.java
-@@ -112,12 +112,8 @@ public class TabUtils {
+@@ -116,12 +116,8 @@ public class TabUtils {
       * @param switchToDesktop Whether switching the user agent to desktop.
       * @param caller The caller of this method.
       */
@@ -692,7 +686,7 @@ diff --git a/chrome/browser/android/content/content_utils.cc b/chrome/browser/an
      const base::android::JavaRef<jobject>& jweb_contents,
      bool j_override_in_new_tabs) {
 +  bool enabled =
-+    g_browser_process->local_state()->GetBoolean(prefs::kOverrideUserAgentDesktopModeEnabled);
++      g_browser_process->local_state()->GetBoolean(prefs::kOverrideUserAgentDesktopModeEnabled);
 +
 +  if (enabled == true) {
 +    std::string ua = g_browser_process->local_state()->GetString(prefs::kOverrideUserAgentDesktopMode);
@@ -708,8 +702,8 @@ diff --git a/chrome/browser/android/content/content_utils.cc b/chrome/browser/an
 +  }
 +
    constexpr char kLinuxInfoStr[] = "X11; Linux x86_64";
+   constexpr char kChromeOSInfoStr[] = "X11; CrOS x86_64 14541.0.0";
  
-   // Note: Any updates to desktop overrides here should also be applied to
 diff --git a/chrome/browser/android/preferences/browser_prefs_android.cc b/chrome/browser/android/preferences/browser_prefs_android.cc
 --- a/chrome/browser/android/preferences/browser_prefs_android.cc
 +++ b/chrome/browser/android/preferences/browser_prefs_android.cc
@@ -737,10 +731,10 @@ diff --git a/chrome/browser/android/preferences/browser_prefs_android.cc b/chrom
 diff --git a/chrome/browser/android/preferences/privacy_preferences_manager_impl.cc b/chrome/browser/android/preferences/privacy_preferences_manager_impl.cc
 --- a/chrome/browser/android/preferences/privacy_preferences_manager_impl.cc
 +++ b/chrome/browser/android/preferences/privacy_preferences_manager_impl.cc
-@@ -12,9 +12,34 @@
+@@ -12,6 +12,23 @@
+ #include "components/metrics/metrics_reporting_choice_service.h"
  #include "components/policy/core/common/features.h"
  #include "components/prefs/pref_service.h"
- 
 +#include "base/android/jni_android.h"
 +#include "base/android/jni_array.h"
 +#include "base/android/jni_string.h"
@@ -749,7 +743,7 @@ diff --git a/chrome/browser/android/preferences/privacy_preferences_manager_impl
 +#include "base/command_line.h"
 +#include "base/base_switches.h"
 +#include "chrome/common/chrome_switches.h"
-+#include "content/browser/attribution_reporting/attribution_manager.h"
++#include "content/browser/cpu_performance/cpu_performance.h"
 +#include "content/browser/renderer_host/render_process_host_impl.h"
 +#include "content/common/renderer.mojom.h"
 +#include "chrome/browser/chrome_content_browser_client.h"
@@ -758,34 +752,22 @@ diff --git a/chrome/browser/android/preferences/privacy_preferences_manager_impl
 +#include "components/embedder_support/switches.h"
 +#include "components/embedder_support/user_agent_utils.h"
 +#include "components/embedder_support/origin_trials/origin_trials_settings_storage.h"
-+
+ 
  // Must come after all headers that specialize FromJniType() / ToJniType().
  #include "chrome/android/chrome_jni_headers/PrivacyPreferencesManagerImpl_jni.h"
- 
-+using base::android::ConvertJavaStringToUTF8;
-+using base::android::ConvertUTF16ToJavaString;
-+using base::android::ConvertUTF8ToJavaString;
-+using base::android::JavaRef;
-+using base::android::ScopedJavaGlobalRef;
-+using base::android::ScopedJavaLocalRef;
-+
- static bool JNI_PrivacyPreferencesManagerImpl_IsMetricsReportingEnabled(
-     JNIEnv* env) {
-   PrefService* local_state = g_browser_process->local_state();
-@@ -37,4 +62,105 @@ JNI_PrivacyPreferencesManagerImpl_IsMetricsReportingDisabledByPolicy(
-          !local_state->GetBoolean(metrics::prefs::kMetricsReportingEnabled);
+@@ -41,4 +58,97 @@ JNI_PrivacyPreferencesManagerImpl_ShouldUseMetricsChoiceRestructure() {
+       ShouldUseMetricsConsentRestructure();
  }
  
 +static void UpdateOverrideUserAgent() {
 +  bool overrideUserAgentEnabled =
-+    g_browser_process->local_state()->GetBoolean(prefs::kOverrideUserAgentEnabled);
++      g_browser_process->local_state()->GetBoolean(prefs::kOverrideUserAgentEnabled);
 +  std::string ua = g_browser_process->local_state()->GetString(prefs::kOverrideUserAgent);
 +  if (ua.empty()) {
 +    ua = ChromeContentBrowserClient().GetUserAgent();
 +  }
 +
-+  base::CommandLine* parsed_command_line =
-+      base::CommandLine::ForCurrentProcess();
++  base::CommandLine* parsed_command_line = base::CommandLine::ForCurrentProcess();
 +  parsed_command_line->RemoveSwitch(embedder_support::kUserAgent);
 +  if (!ua.empty()) {
 +    if (overrideUserAgentEnabled) {
@@ -798,82 +780,75 @@ diff --git a/chrome/browser/android/preferences/privacy_preferences_manager_impl
 +        uint64_t trace_id = base::Token::CreateRandom().high();
 +        std::vector<std::string> cors_exempt_header_list;
 +        iter.GetCurrentValue()->GetRendererInterface()->InitializeRenderer(
-+          /*user_agent*/ ua, /*metadata*/ blink::UserAgentMetadata(),
-+          cors_exempt_header_list,
-+          g_browser_process->GetOriginTrialsSettingsStorage()->GetSettings(),
-+          ChromeContentBrowserClient().GetCpuPerformanceTier(),
-+          trace_id);
++            /*user_agent=*/ua, /*metadata=*/blink::UserAgentMetadata(),
++            cors_exempt_header_list,
++            g_browser_process->GetOriginTrialsSettingsStorage()->GetSettings(),
++            content::cpu_performance::GetTier(), trace_id);
 +      }
 +    }
 +  }
 +
 +  parsed_command_line->RemoveSwitch(switches::kDesktopModeViewportMetaEnabled);
-+  if (g_browser_process->local_state()->GetBoolean(prefs::kDesktopModeViewportMetaEnabled))
++  if (g_browser_process->local_state()->GetBoolean(
++          prefs::kDesktopModeViewportMetaEnabled)) {
 +    parsed_command_line->AppendSwitch(switches::kDesktopModeViewportMetaEnabled);
++  }
 +}
 +
-+static void JNI_PrivacyPreferencesManagerImpl_UpdateOverrideUserAgent(
-+    JNIEnv* env) {
++static void JNI_PrivacyPreferencesManagerImpl_UpdateOverrideUserAgent() {
 +  UpdateOverrideUserAgent();
 +}
 +
-+static jboolean JNI_PrivacyPreferencesManagerImpl_IsOverrideUserAgentEnabled(
-+    JNIEnv* env, jboolean desktopMode) {
-+  if (desktopMode == false)
++static bool JNI_PrivacyPreferencesManagerImpl_IsOverrideUserAgentEnabled(
++    bool desktopMode) {
++  if (desktopMode == false) {
 +    return g_browser_process->local_state()->GetBoolean(prefs::kOverrideUserAgentEnabled);
-+  else
-+    return g_browser_process->local_state()->GetBoolean(prefs::kOverrideUserAgentDesktopModeEnabled);
++  }
++  return g_browser_process->local_state()->GetBoolean(
++      prefs::kOverrideUserAgentDesktopModeEnabled);
 +}
 +
 +static void JNI_PrivacyPreferencesManagerImpl_SetOverrideUserAgentEnabled(
-+    JNIEnv* env,
-+    jboolean enabled, jboolean desktopMode) {
++    bool enabled, bool desktopMode) {
 +  if (desktopMode == false) {
 +    g_browser_process->local_state()->SetBoolean(prefs::kOverrideUserAgentEnabled,
-+                                                enabled);
++                                                 enabled);
 +    UpdateOverrideUserAgent();
 +  } else {
-+    g_browser_process->local_state()->SetBoolean(prefs::kOverrideUserAgentDesktopModeEnabled,
-+                                                enabled);
++    g_browser_process->local_state()->SetBoolean(
++        prefs::kOverrideUserAgentDesktopModeEnabled, enabled);
 +  }
 +}
 +
 +static void JNI_PrivacyPreferencesManagerImpl_SetOverrideUserAgentValue(
-+    JNIEnv* env,
-+    const JavaRef<jstring>& ua, jboolean desktopMode) {
-+  std::string new_ua = ConvertJavaStringToUTF8(env, ua);
++    JNIEnv* env, const base::android::JavaRef<jstring>& ua, bool desktopMode) {
++  std::string new_ua = base::android::ConvertJavaStringToUTF8(env, ua);
 +  if (desktopMode == false) {
-+    g_browser_process->local_state()->SetString(prefs::kOverrideUserAgent,
-+                                                new_ua);
++    g_browser_process->local_state()->SetString(prefs::kOverrideUserAgent, new_ua);
 +    UpdateOverrideUserAgent();
 +  } else {
-+    g_browser_process->local_state()->SetString(prefs::kOverrideUserAgentDesktopMode,
-+                                                new_ua);
++    g_browser_process->local_state()->SetString(
++        prefs::kOverrideUserAgentDesktopMode, new_ua);
 +  }
 +}
 +
 +static base::android::ScopedJavaLocalRef<jstring>
-+    JNI_PrivacyPreferencesManagerImpl_GetOverrideUserAgentValue(
-+      JNIEnv* env, jboolean desktopMode) {
-+  if (desktopMode == false) {
-+    std::string ua = g_browser_process->local_state()->GetString(prefs::kOverrideUserAgent);
-+    return ConvertUTF8ToJavaString(env, ua);
-+  } else {
-+    std::string ua = g_browser_process->local_state()->GetString(prefs::kOverrideUserAgentDesktopMode);
-+    return ConvertUTF8ToJavaString(env, ua);
-+  }
++JNI_PrivacyPreferencesManagerImpl_GetOverrideUserAgentValue(JNIEnv* env,
++                                                            bool desktopMode) {
++  std::string ua = g_browser_process->local_state()->GetString(
++      desktopMode ? prefs::kOverrideUserAgentDesktopMode : prefs::kOverrideUserAgent);
++  return base::android::ConvertUTF8ToJavaString(env, ua);
 +}
 +
-+static jboolean JNI_PrivacyPreferencesManagerImpl_IsDesktopModeViewportMetaEnabled(
-+    JNIEnv* env) {
-+  return g_browser_process->local_state()->GetBoolean(prefs::kDesktopModeViewportMetaEnabled);
++static bool JNI_PrivacyPreferencesManagerImpl_IsDesktopModeViewportMetaEnabled() {
++  return g_browser_process->local_state()->GetBoolean(
++      prefs::kDesktopModeViewportMetaEnabled);
 +}
 +
 +static void JNI_PrivacyPreferencesManagerImpl_SetDesktopModeViewportMetaEnabled(
-+    JNIEnv* env,
-+    jboolean enabled) {
-+  g_browser_process->local_state()->SetBoolean(prefs::kDesktopModeViewportMetaEnabled,
-+                                              enabled);
++    bool enabled) {
++  g_browser_process->local_state()->SetBoolean(
++      prefs::kDesktopModeViewportMetaEnabled, enabled);
 +  UpdateOverrideUserAgent();
 +}
 +
@@ -881,7 +856,12 @@ diff --git a/chrome/browser/android/preferences/privacy_preferences_manager_impl
 diff --git a/chrome/browser/content_settings/request_desktop_site_web_contents_observer_android.cc b/chrome/browser/content_settings/request_desktop_site_web_contents_observer_android.cc
 --- a/chrome/browser/content_settings/request_desktop_site_web_contents_observer_android.cc
 +++ b/chrome/browser/content_settings/request_desktop_site_web_contents_observer_android.cc
-@@ -18,6 +18,7 @@
+@@ -14,10 +14,12 @@
+ #include "base/metrics/histogram_functions.h"
+ #include "base/strings/string_split.h"
+ #include "base/strings/string_util.h"
++#include "chrome/browser/android/tab_android.h"
+ #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
  #include "chrome/browser/flags/android/chrome_feature_list.h"
  #include "chrome/browser/preferences/android/chrome_shared_preferences.h"
  #include "chrome/browser/profiles/profile.h"
@@ -889,22 +869,15 @@ diff --git a/chrome/browser/content_settings/request_desktop_site_web_contents_o
  #include "chrome/common/chrome_switches.h"
  #include "components/content_settings/core/common/content_settings_utils.h"
  #include "components/content_settings/core/common/pref_names.h"
-@@ -47,6 +48,7 @@ RequestDesktopSiteWebContentsObserverAndroid::
-   host_content_settings_map_ =
-       HostContentSettingsMapFactory::GetForProfile(profile);
-   pref_service_ = profile->GetPrefs();
-+  tab_android_ = TabAndroid::FromWebContents(contents);
- }
- 
- RequestDesktopSiteWebContentsObserverAndroid::
-@@ -61,6 +63,15 @@ void RequestDesktopSiteWebContentsObserverAndroid::DidStartNavigation(
+@@ -62,6 +64,16 @@ void RequestDesktopSiteWebContentsObserverAndroid::DidStartNavigation(
      return;
    }
  
 +  // Stop UA override if there is a tab level setting.
++  auto* tab_android = TabAndroid::FromWebContents(web_contents());
 +  TabModel::TabUserAgent tabSetting =
-+      tab_android_
-+          ? static_cast<TabModel::TabUserAgent>(tab_android_->GetUserAgent())
++      tab_android
++          ? static_cast<TabModel::TabUserAgent>(tab_android->GetUserAgent())
 +          : TabModel::TabUserAgent::DEFAULT;
 +  if (tabSetting != TabModel::TabUserAgent::DEFAULT) {
 +    return;
@@ -913,29 +886,10 @@ diff --git a/chrome/browser/content_settings/request_desktop_site_web_contents_o
    const GURL& url = navigation_handle->GetParentFrameOrOuterDocument()
                          ? navigation_handle->GetParentFrameOrOuterDocument()
                                ->GetOutermostMainFrame()
-diff --git a/chrome/browser/content_settings/request_desktop_site_web_contents_observer_android.h b/chrome/browser/content_settings/request_desktop_site_web_contents_observer_android.h
---- a/chrome/browser/content_settings/request_desktop_site_web_contents_observer_android.h
-+++ b/chrome/browser/content_settings/request_desktop_site_web_contents_observer_android.h
-@@ -5,6 +5,7 @@
- #ifndef CHROME_BROWSER_CONTENT_SETTINGS_REQUEST_DESKTOP_SITE_WEB_CONTENTS_OBSERVER_ANDROID_H_
- #define CHROME_BROWSER_CONTENT_SETTINGS_REQUEST_DESKTOP_SITE_WEB_CONTENTS_OBSERVER_ANDROID_H_
- 
-+#include "chrome/browser/android/tab_android.h"
- #include "components/content_settings/core/browser/host_content_settings_map.h"
- #include "content/public/browser/web_contents_observer.h"
- #include "content/public/browser/web_contents_user_data.h"
-@@ -40,6 +41,7 @@ class RequestDesktopSiteWebContentsObserverAndroid
-   bool ShouldAllowOnExternalDisplay(bool is_global_setting);
-   raw_ptr<HostContentSettingsMap> host_content_settings_map_;
-   raw_ptr<PrefService> pref_service_;
-+  raw_ptr<TabAndroid> tab_android_ = nullptr;
- 
-   // The display size threshold in inches for enabling desktop user agent on
-   // connected displays.
 diff --git a/chrome/browser/preferences/android/java/src/org/chromium/chrome/browser/preferences/ChromePreferenceKeys.java b/chrome/browser/preferences/android/java/src/org/chromium/chrome/browser/preferences/ChromePreferenceKeys.java
 --- a/chrome/browser/preferences/android/java/src/org/chromium/chrome/browser/preferences/ChromePreferenceKeys.java
 +++ b/chrome/browser/preferences/android/java/src/org/chromium/chrome/browser/preferences/ChromePreferenceKeys.java
-@@ -1278,8 +1278,6 @@ public final class ChromePreferenceKeys {
+@@ -1369,8 +1369,6 @@ public final class ChromePreferenceKeys {
                  SIGNIN_PROMO_NTP_FIRST_SHOWN_TIME,
                  SIGNIN_PROMO_NTP_LAST_SHOWN_TIME,
                  SYNC_PROMO_TOTAL_SHOW_COUNT,
@@ -947,7 +901,7 @@ diff --git a/chrome/browser/preferences/android/java/src/org/chromium/chrome/bro
 diff --git a/chrome/browser/privacy/settings/java/src/org/chromium/chrome/browser/privacy/settings/PrivacyPreferencesManager.java b/chrome/browser/privacy/settings/java/src/org/chromium/chrome/browser/privacy/settings/PrivacyPreferencesManager.java
 --- a/chrome/browser/privacy/settings/java/src/org/chromium/chrome/browser/privacy/settings/PrivacyPreferencesManager.java
 +++ b/chrome/browser/privacy/settings/java/src/org/chromium/chrome/browser/privacy/settings/PrivacyPreferencesManager.java
-@@ -102,6 +102,14 @@ public interface PrivacyPreferencesManager extends CrashReportingPermissionManag
+@@ -101,6 +101,14 @@ public interface PrivacyPreferencesManager extends CrashReportingPermissionManag
       */
      boolean isMetricsReportingEnabled();
  
@@ -965,7 +919,7 @@ diff --git a/chrome/browser/privacy/settings/java/src/org/chromium/chrome/browse
 diff --git a/chrome/browser/tab/java/src/org/chromium/chrome/browser/tab/Tab.java b/chrome/browser/tab/java/src/org/chromium/chrome/browser/tab/Tab.java
 --- a/chrome/browser/tab/java/src/org/chromium/chrome/browser/tab/Tab.java
 +++ b/chrome/browser/tab/java/src/org/chromium/chrome/browser/tab/Tab.java
-@@ -347,6 +347,8 @@ public interface Tab extends TabLifecycle {
+@@ -360,6 +360,8 @@ public interface Tab extends TabLifecycle {
      /** Goes to the navigation entry after the current one. */
      void goForward();
  
@@ -977,7 +931,7 @@ diff --git a/chrome/browser/tab/java/src/org/chromium/chrome/browser/tab/Tab.jav
 diff --git a/chrome/browser/tabwindow/android/java/src/org/chromium/chrome/browser/tabwindow/TabWindowManager.java b/chrome/browser/tabwindow/android/java/src/org/chromium/chrome/browser/tabwindow/TabWindowManager.java
 --- a/chrome/browser/tabwindow/android/java/src/org/chromium/chrome/browser/tabwindow/TabWindowManager.java
 +++ b/chrome/browser/tabwindow/android/java/src/org/chromium/chrome/browser/tabwindow/TabWindowManager.java
-@@ -193,6 +193,8 @@ public interface TabWindowManager {
+@@ -196,6 +196,8 @@ public interface TabWindowManager {
      @Nullable List<Tab> getGroupedTabsByWindow(
              @WindowId int windowId, Token tabGroupId, boolean isIncognito);
  
@@ -989,7 +943,7 @@ diff --git a/chrome/browser/tabwindow/android/java/src/org/chromium/chrome/brows
 diff --git a/chrome/browser/tabwindow/internal/android/java/src/org/chromium/chrome/browser/tabwindow/TabWindowManagerImpl.java b/chrome/browser/tabwindow/internal/android/java/src/org/chromium/chrome/browser/tabwindow/TabWindowManagerImpl.java
 --- a/chrome/browser/tabwindow/internal/android/java/src/org/chromium/chrome/browser/tabwindow/TabWindowManagerImpl.java
 +++ b/chrome/browser/tabwindow/internal/android/java/src/org/chromium/chrome/browser/tabwindow/TabWindowManagerImpl.java
-@@ -478,6 +478,24 @@ public class TabWindowManagerImpl implements TabWindowManager {
+@@ -486,6 +486,24 @@ public class TabWindowManagerImpl implements TabWindowManager {
          return null;
      }
  
@@ -1017,7 +971,7 @@ diff --git a/chrome/browser/tabwindow/internal/android/java/src/org/chromium/chr
 diff --git a/chrome/browser/ui/android/desktop_site/java/src/org/chromium/chrome/browser/desktop_site/DesktopSiteUtils.java b/chrome/browser/ui/android/desktop_site/java/src/org/chromium/chrome/browser/desktop_site/DesktopSiteUtils.java
 --- a/chrome/browser/ui/android/desktop_site/java/src/org/chromium/chrome/browser/desktop_site/DesktopSiteUtils.java
 +++ b/chrome/browser/ui/android/desktop_site/java/src/org/chromium/chrome/browser/desktop_site/DesktopSiteUtils.java
-@@ -66,6 +66,7 @@ public class DesktopSiteUtils {
+@@ -68,6 +68,7 @@ public class DesktopSiteUtils {
       */
      public static void setRequestDesktopSiteContentSettingsForUrl(
              Profile profile, GURL url, boolean useDesktopUserAgent) {
@@ -1028,7 +982,7 @@ diff --git a/chrome/browser/ui/android/desktop_site/java/src/org/chromium/chrome
 diff --git a/chrome/browser/ui/android/strings/android_chrome_strings.grd b/chrome/browser/ui/android/strings/android_chrome_strings.grd
 --- a/chrome/browser/ui/android/strings/android_chrome_strings.grd
 +++ b/chrome/browser/ui/android/strings/android_chrome_strings.grd
-@@ -259,6 +259,32 @@ CHAR_LIMIT guidelines:
+@@ -254,6 +254,32 @@ CHAR_LIMIT guidelines:
          Visit help page
        </message>
  
@@ -1064,7 +1018,7 @@ diff --git a/chrome/browser/ui/android/strings/android_chrome_strings.grd b/chro
 diff --git a/chrome/common/pref_names.h b/chrome/common/pref_names.h
 --- a/chrome/common/pref_names.h
 +++ b/chrome/common/pref_names.h
-@@ -1380,6 +1380,14 @@ inline constexpr char kNaviOnboardGroup[] = "browser.navi_onboard_group";
+@@ -1177,6 +1177,14 @@ inline constexpr char kNaviOnboardGroup[] = "browser.navi_onboard_group";
  inline constexpr char kHadThreeConsecutiveNotificationPermissionDenies[] =
      "profile.content_settings.had_three_consecutive_denies.notifications";
  
@@ -1207,7 +1161,7 @@ diff --git a/components/browser_ui/widget/android/java/src/org/chromium/componen
 diff --git a/content/browser/renderer_host/navigation_controller_android.cc b/content/browser/renderer_host/navigation_controller_android.cc
 --- a/content/browser/renderer_host/navigation_controller_android.cc
 +++ b/content/browser/renderer_host/navigation_controller_android.cc
-@@ -229,6 +229,7 @@ base::android::ScopedJavaLocalRef<jobject> NavigationControllerAndroid::LoadUrl(
+@@ -230,6 +230,7 @@ base::android::ScopedJavaLocalRef<jobject> NavigationControllerAndroid::LoadUrl(
      bool can_load_local_resources,
      bool is_renderer_initiated,
      bool should_replace_current_entry,
@@ -1215,7 +1169,7 @@ diff --git a/content/browser/renderer_host/navigation_controller_android.cc b/co
      const JavaRef<jobject>& j_initiator_origin,
      bool has_user_gesture,
      bool should_clear_history_list,
-@@ -333,6 +334,9 @@ base::android::ScopedJavaLocalRef<jobject> NavigationControllerAndroid::LoadUrl(
+@@ -327,6 +328,9 @@ base::android::ScopedJavaLocalRef<jobject> NavigationControllerAndroid::LoadUrl(
          ConvertJavaStringToUTF8(env, internal_scroll_to_text_fragment);
    }
  
@@ -1239,7 +1193,7 @@ diff --git a/content/browser/renderer_host/navigation_controller_android.h b/con
 diff --git a/content/browser/renderer_host/render_process_host_impl.cc b/content/browser/renderer_host/render_process_host_impl.cc
 --- a/content/browser/renderer_host/render_process_host_impl.cc
 +++ b/content/browser/renderer_host/render_process_host_impl.cc
-@@ -3889,6 +3889,7 @@ void RenderProcessHostImpl::PropagateBrowserCommandLineToRenderer(
+@@ -4017,6 +4017,7 @@ void RenderProcessHostImpl::PropagateBrowserCommandLineToRenderer(
  #if BUILDFLAG(IS_CHROMEOS)
        switches::kSchedulerBoostUrgent,
  #endif
@@ -1258,7 +1212,7 @@ diff --git a/content/browser/web_contents/web_contents_impl.cc b/content/browser
  #include "base/check_op.h"
  #include "base/command_line.h"
  #include "base/containers/flat_set.h"
-@@ -2425,8 +2426,6 @@ void WebContentsImpl::SetUserAgentOverride(
+@@ -2496,8 +2497,6 @@ void WebContentsImpl::SetUserAgentOverride(
    OPTIONAL_TRACE_EVENT2("content", "WebContentsImpl::SetUserAgentOverride",
                          "ua_override", ua_override.ua_string_override,
                          "override_in_new_tabs", override_in_new_tabs);
@@ -1267,7 +1221,7 @@ diff --git a/content/browser/web_contents/web_contents_impl.cc b/content/browser
  
    if (GetUserAgentOverride() == ua_override) {
      return;
-@@ -3880,6 +3879,9 @@ const blink::web_pref::WebPreferences WebContentsImpl::ComputeWebPreferences(
+@@ -3997,6 +3996,9 @@ const blink::web_pref::WebPreferences WebContentsImpl::ComputeWebPreferences(
  #else
      prefs.viewport_meta_enabled = false;
  #endif
@@ -1280,7 +1234,7 @@ diff --git a/content/browser/web_contents/web_contents_impl.cc b/content/browser
 diff --git a/content/public/android/java/src/org/chromium/content/browser/framehost/NavigationControllerImpl.java b/content/public/android/java/src/org/chromium/content/browser/framehost/NavigationControllerImpl.java
 --- a/content/public/android/java/src/org/chromium/content/browser/framehost/NavigationControllerImpl.java
 +++ b/content/public/android/java/src/org/chromium/content/browser/framehost/NavigationControllerImpl.java
-@@ -231,6 +231,7 @@ import java.util.Map;
+@@ -227,6 +227,7 @@ import org.chromium.url.Origin;
                                      params.getCanLoadLocalResources(),
                                      params.getIsRendererInitiated(),
                                      params.getShouldReplaceCurrentEntry(),
@@ -1288,28 +1242,7 @@ diff --git a/content/public/android/java/src/org/chromium/content/browser/frameh
                                      params.getInitiatorOrigin(),
                                      params.getHasUserGesture(),
                                      params.getShouldClearHistoryList(),
-@@ -299,13 +300,13 @@ import java.util.Map;
-     public void setUseDesktopUserAgent(
-             boolean override, boolean reloadOnChange, boolean skipOnInitialNavigation) {
-         if (mNativeNavigationControllerAndroid != 0) {
--            Log.i(
--                    TAG,
--                    "Thread dump for debugging, override: "
--                            + override
--                            + " reloadOnChange: "
--                            + reloadOnChange);
--            Thread.dumpStack();
-+            // Log.i(
-+            //         TAG,
-+            //         "Thread dump for debugging, override: "
-+            //                 + override
-+            //                 + " reloadOnChange: "
-+            //                 + reloadOnChange);
-+            // Thread.dumpStack();
- 
-             NavigationControllerImplJni.get()
-                     .setUseDesktopUserAgent(
-@@ -480,7 +481,7 @@ import java.util.Map;
+@@ -468,7 +469,7 @@ import org.chromium.url.Origin;
                  @Nullable String dataUrlAsString,
                  boolean canLoadLocalResources,
                  boolean isRendererInitiated,
@@ -1321,12 +1254,12 @@ diff --git a/content/public/android/java/src/org/chromium/content/browser/frameh
 diff --git a/content/renderer/render_thread_impl.cc b/content/renderer/render_thread_impl.cc
 --- a/content/renderer/render_thread_impl.cc
 +++ b/content/renderer/render_thread_impl.cc
-@@ -832,7 +832,6 @@ void RenderThreadImpl::InitializeRenderer(
+@@ -856,7 +856,6 @@ void RenderThreadImpl::InitializeRenderer(
      uint64_t trace_id) {
    TRACE_EVENT("navigation", "RenderThreadImpl::InitializeRenderer",
                perfetto::TerminatingFlow::Global(trace_id));
 -  DCHECK(user_agent_.IsNull());
  
-   user_agent_ = WebString::FromUTF8(user_agent);
+   user_agent_ = WebString::FromUtf8(user_agent);
    GetContentClient()->renderer()->DidSetUserAgent(user_agent);
 --

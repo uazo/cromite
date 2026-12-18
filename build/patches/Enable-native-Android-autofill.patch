@@ -15,48 +15,91 @@ See also: https://github.com/bromite/bromite/issues/547
 Original License: GPL-2.0-or-later - https://spdx.org/licenses/GPL-2.0-or-later.html
 License: GPL-3.0-only - https://spdx.org/licenses/GPL-3.0-only.html
 ---
+ .../browser/AutofillOptionsLauncher.java      |  3 +
+ .../autofill/settings/AutofillAiDelegate.java |  1 +
+ .../AutofillPaymentMethodsFragment.java       |  2 +-
  .../settings/PasswordSettings.java            | 84 ++++++++++++++++-
- .../chrome/browser/settings/MainSettings.java | 18 +---
- .../chromium/chrome/browser/tab/TabImpl.java  | 41 ++++++--
+ .../chrome/browser/settings/MainSettings.java | 13 +--
+ .../chromium/chrome/browser/tab/TabImpl.java  | 29 +++++-
  chrome/browser/android/tab_android.cc         |  4 +-
- .../actor/actor_form_filling_service_impl.cc  |  8 --
+ ...tor_one_time_token_filling_service_impl.cc |  8 --
  chrome/browser/autofill/android/BUILD.gn      |  2 +-
  .../autofill/AutofillClientProviderUtils.java |  2 +-
  ...AutofillThirdPartyModeContentProvider.java |  1 +
  .../chrome_password_manager_client.cc         |  6 ++
  .../chrome_password_manager_client.h          |  2 +
+ .../account_password_store_factory.cc         |  5 +-
+ .../profile_password_store_factory.cc         |  4 +-
  .../strings/android_chrome_strings.grd        |  6 ++
- .../ui/autofill/autofill_client_provider.cc   | 94 +------------------
+ .../ui/autofill/autofill_client_provider.cc   | 89 +------------------
  .../ui/autofill/autofill_client_provider.h    |  6 --
- chrome/browser/ui/tab_helpers.cc              |  4 +-
+ chrome/browser/ui/tab_helpers.cc              |  6 +-
+ .../core/browser/affiliation_prefetcher.cc    |  2 +-
  components/android_autofill/browser/BUILD.gn  |  1 +
  .../browser/android_autofill_manager.cc       |  2 +
  .../browser/android_autofill_manager.h        |  2 +
  .../autofill/AutofillManagerWrapper.java      |  5 +-
- .../components/autofill/AutofillProvider.java |  7 ++
+ .../components/autofill/AutofillProvider.java |  6 ++
  .../BrowserSelectionActionMenuDelegate.java   | 27 ++++++
  .../browser/content_autofill_driver.cc        | 11 +++
- .../content/browser/content_autofill_driver.h | 10 ++
+ .../content/browser/content_autofill_driver.h | 10 +++
  .../content_autofill_driver_factory.cc        | 12 +++
  .../content/renderer/autofill_agent.cc        |  4 -
  .../renderer/password_autofill_agent.cc       |  5 +-
+ .../actor/actor_form_filling_service_impl.cc  |  5 --
  .../browser/foundations/autofill_driver.h     |  2 +
  .../foundations/autofill_driver_factory.cc    |  4 +
  .../browser/foundations/autofill_manager.h    |  2 +
  .../foundations/browser_autofill_manager.cc   |  2 +
  .../foundations/browser_autofill_manager.h    |  2 +
  .../autofill/core/common/autofill_prefs.cc    |  4 +-
- .../autofill/core/common/autofill_prefs.h     |  5 +
+ .../autofill/core/common/autofill_prefs.h     |  5 ++
  .../core/browser/password_form_manager.cc     |  4 +
  .../core/browser/password_manager_client.cc   |  2 +
  .../core/browser/password_manager_client.h    |  2 +
- 35 files changed, 249 insertions(+), 144 deletions(-)
+ 42 files changed, 253 insertions(+), 141 deletions(-)
  create mode 100644 components/android_autofill/browser/java/src/org/chromium/components/autofill/BrowserSelectionActionMenuDelegate.java
 
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/AutofillOptionsLauncher.java b/chrome/android/java/src/org/chromium/chrome/browser/AutofillOptionsLauncher.java
+--- a/chrome/android/java/src/org/chromium/chrome/browser/AutofillOptionsLauncher.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/AutofillOptionsLauncher.java
+@@ -24,6 +24,9 @@ public final class AutofillOptionsLauncher extends Activity {
+     public void onCreate(@Nullable Bundle savedInstanceState) {
+         super.onCreate(savedInstanceState);
+ 
++        if ((true)) {
++            Log.e(TAG, "Dropping intent: Requires enabling the deep-link feature.");
++        } else
+         if (invokedByPreferencesIntent()) {
+             startActivity(createAutofillOptionsIntent());
+         } else {
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/autofill/settings/AutofillAiDelegate.java b/chrome/android/java/src/org/chromium/chrome/browser/autofill/settings/AutofillAiDelegate.java
+--- a/chrome/android/java/src/org/chromium/chrome/browser/autofill/settings/AutofillAiDelegate.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/autofill/settings/AutofillAiDelegate.java
+@@ -404,6 +404,7 @@ public class AutofillAiDelegate {
+ 
+     private void addDisabledSettingsInfoCard(
+             PreferenceScreen screen, @AutofillOptionsReferrer int referrer) {
++        if ((true)) return;
+         // LINT.IfChange(AddDisabledSettingsInfoCard)
+         CardWithButtonPreference disabledSettingsInfoPref =
+                 new CardWithButtonPreference(getStyledContext(), null);
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/autofill/settings/AutofillPaymentMethodsFragment.java b/chrome/android/java/src/org/chromium/chrome/browser/autofill/settings/AutofillPaymentMethodsFragment.java
+--- a/chrome/android/java/src/org/chromium/chrome/browser/autofill/settings/AutofillPaymentMethodsFragment.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/autofill/settings/AutofillPaymentMethodsFragment.java
+@@ -162,7 +162,7 @@ public class AutofillPaymentMethodsFragment extends ChromeBaseSettingsFragment
+ 
+         boolean disabledSettings = disabledSettingsInThirdPartyMode(getProfile());
+ 
+-        if (disabledSettings) {
++        if ((false)) {
+             // Add the information string at the top.
+             CardWithButtonPreference disabledSettingsInfoPref =
+                     new CardWithButtonPreference(getStyledContext(), null);
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/password_manager/settings/PasswordSettings.java b/chrome/android/java/src/org/chromium/chrome/browser/password_manager/settings/PasswordSettings.java
 --- a/chrome/android/java/src/org/chromium/chrome/browser/password_manager/settings/PasswordSettings.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/password_manager/settings/PasswordSettings.java
-@@ -27,6 +27,7 @@ import androidx.preference.Preference;
+@@ -28,6 +28,7 @@ import androidx.preference.Preference;
  import androidx.preference.PreferenceCategory;
  import androidx.preference.PreferenceGroup;
  
@@ -64,7 +107,7 @@ diff --git a/chrome/android/java/src/org/chromium/chrome/browser/password_manage
  import org.chromium.base.supplier.MonotonicObservableSupplier;
  import org.chromium.base.supplier.ObservableSuppliers;
  import org.chromium.base.supplier.SettableMonotonicObservableSupplier;
-@@ -60,6 +61,12 @@ import org.chromium.ui.base.IntentRequestTracker;
+@@ -61,6 +62,12 @@ import org.chromium.ui.base.IntentRequestTracker;
  import java.lang.annotation.Retention;
  import java.lang.annotation.RetentionPolicy;
  import java.util.Locale;
@@ -77,7 +120,7 @@ diff --git a/chrome/android/java/src/org/chromium/chrome/browser/password_manage
  
  /**
   * The "Passwords" screen in Settings, which allows the user to enable or disable password saving,
-@@ -68,7 +75,7 @@ import java.util.Locale;
+@@ -69,7 +76,7 @@ import java.util.Locale;
  public class PasswordSettings extends ChromeBaseSettingsFragment
          implements PasswordListObserver,
                  Preference.OnPreferenceClickListener, SearchViewProvider,
@@ -86,7 +129,7 @@ diff --git a/chrome/android/java/src/org/chromium/chrome/browser/password_manage
      @IntDef({
          TrustedVaultBannerState.NOT_SHOWN,
          TrustedVaultBannerState.OFFER_OPT_IN,
-@@ -98,6 +105,12 @@ public class PasswordSettings extends ChromeBaseSettingsFragment
+@@ -99,6 +106,12 @@ public class PasswordSettings extends ChromeBaseSettingsFragment
      public static final String PREF_TRUSTED_VAULT_BANNER = "trusted_vault_banner";
      public static final String PREF_KEY_MANAGE_ACCOUNT_LINK = "manage_account_link";
  
@@ -99,7 +142,7 @@ diff --git a/chrome/android/java/src/org/chromium/chrome/browser/password_manage
      private static final String PREF_KEY_CATEGORY_SAVED_PASSWORDS = "saved_passwords";
      private static final String PREF_KEY_CATEGORY_EXCEPTIONS = "exceptions";
      private static final String PREF_KEY_SAVED_PASSWORDS_NO_TEXT = "saved_passwords_no_text";
-@@ -133,6 +146,9 @@ public class PasswordSettings extends ChromeBaseSettingsFragment
+@@ -134,6 +147,9 @@ public class PasswordSettings extends ChromeBaseSettingsFragment
      private final SettableMonotonicObservableSupplier<String> mPageTitle =
          ObservableSuppliers.createMonotonic();
  
@@ -109,7 +152,7 @@ diff --git a/chrome/android/java/src/org/chromium/chrome/browser/password_manage
      /** For controlling the UX flow of exporting passwords. */
      private final ExportFlow mExportFlow = new ExportFlow();
      private ActivityWindowAndroid mWindowAndroid;
-@@ -317,6 +333,7 @@ public class PasswordSettings extends ChromeBaseSettingsFragment
+@@ -321,6 +337,7 @@ public class PasswordSettings extends ChromeBaseSettingsFragment
  
          createSavePasswordsSwitch();
          createAutoSignInCheckbox();
@@ -117,7 +160,7 @@ diff --git a/chrome/android/java/src/org/chromium/chrome/browser/password_manage
  
          PasswordManagerHandlerProvider.getForProfile(getProfile())
                  .getPasswordManagerHandler()
-@@ -579,6 +596,71 @@ public class PasswordSettings extends ChromeBaseSettingsFragment
+@@ -583,6 +600,71 @@ public class PasswordSettings extends ChromeBaseSettingsFragment
                  getPrefService().getBoolean(Pref.CREDENTIALS_ENABLE_SERVICE));
      }
  
@@ -192,9 +235,9 @@ diff --git a/chrome/android/java/src/org/chromium/chrome/browser/password_manage
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/settings/MainSettings.java b/chrome/android/java/src/org/chromium/chrome/browser/settings/MainSettings.java
 --- a/chrome/android/java/src/org/chromium/chrome/browser/settings/MainSettings.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/settings/MainSettings.java
-@@ -720,22 +720,8 @@ public class MainSettings extends ChromeBaseSettingsFragment
- 
-     // TODO(crbug.com/482988366): Remove this method once the Autofill and passwords feature is launched.
+@@ -680,17 +680,8 @@ public class MainSettings extends ChromeBaseSettingsFragment
+     // TODO(crbug.com/482988366): Remove this method once the Autofill and passwords feature is
+     // launched.
      private void updateAutofillPreferencesPreAutofillAndPasswords() {
 -        addPreferenceIfAbsent(PREF_AUTOFILL_SECTION);
 -        addPreferenceIfAbsent(PREF_AUTOFILL_OPTIONS);
@@ -204,12 +247,7 @@ diff --git a/chrome/android/java/src/org/chromium/chrome/browser/settings/MainSe
 -        autofillOptionsPreference.setOnPreferenceClickListener(
 -                preference -> {
 -                    onPreferenceSelected(preference);
--                    SettingsNavigationFactory.createSettingsNavigation()
--                            .startSettings(
--                                    getContext(),
--                                    AutofillOptionsFragment.class,
--                                    AutofillOptionsFragment.createRequiredArgs(
--                                            AutofillOptionsReferrer.SETTINGS));
+-                    openAutofillOptions(getContext());
 -                    return true; // Means event is consumed.
 -                });
 +        removePreferenceIfPresent(PREF_AUTOFILL_SECTION);
@@ -220,21 +258,24 @@ diff --git a/chrome/android/java/src/org/chromium/chrome/browser/settings/MainSe
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/tab/TabImpl.java b/chrome/android/java/src/org/chromium/chrome/browser/tab/TabImpl.java
 --- a/chrome/android/java/src/org/chromium/chrome/browser/tab/TabImpl.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/tab/TabImpl.java
-@@ -121,6 +121,13 @@ import java.util.HashMap;
- import java.util.Map;
- import java.util.Objects;
- 
-+import org.chromium.components.autofill.AutofillSelectionMenuItemHelper;
-+import org.chromium.components.autofill.BrowserSelectionActionMenuDelegate;
-+import org.chromium.content_public.browser.SelectionPopupController;
+@@ -77,6 +77,8 @@ import org.chromium.chrome.browser.selection.CompositeSelectionActionMenuDelegat
+ import org.chromium.chrome.browser.selection.TextSelectionActionMenuDelegate;
+ import org.chromium.chrome.browser.settings.SettingsInTab;
+ import org.chromium.chrome.browser.settings.SettingsNavigationFactory;
 +import org.chromium.chrome.browser.preferences.Pref;
 +import org.chromium.chrome.browser.profiles.ProfileManager;
-+import org.chromium.components.user_prefs.UserPrefs;
-+
- /**
-  * Implementation of the interface {@link Tab}. Contains and manages a {@link ContentView}. This
-  * class is not intended to be extended.
-@@ -1252,6 +1259,11 @@ class TabImpl implements Tab {
+ import org.chromium.chrome.browser.tab.Tab.LoadUrlResult;
+ import org.chromium.chrome.browser.tab.Tab.SelectionStateSupplier;
+ import org.chromium.chrome.browser.tab.Tab.TabLoadStatus;
+@@ -93,6 +95,7 @@ import org.chromium.components.autofill.AutofillProvider;
+ import org.chromium.components.autofill.AutofillProviderUMA;
+ import org.chromium.components.autofill.AutofillSelectionActionMenuDelegate;
+ import org.chromium.components.autofill.AutofillSelectionMenuItemHelper;
++import org.chromium.components.autofill.BrowserSelectionActionMenuDelegate;
+ import org.chromium.components.dom_distiller.core.DomDistillerUrlUtils;
+ import org.chromium.components.embedder_support.contextmenu.ContextMenuPopulatorFactory;
+ import org.chromium.components.embedder_support.util.UrlConstants;
+@@ -1410,6 +1413,11 @@ class TabImpl implements Tab, TabInternal {
          }
  
          mObservers.clear();
@@ -246,7 +287,7 @@ diff --git a/chrome/android/java/src/org/chromium/chrome/browser/tab/TabImpl.jav
          if (!abortNavigationsFromTabClosures) mUserDataHost.destroy();
          mTabViewManager.destroy();
          hideNativePage(false, null);
-@@ -1641,6 +1653,7 @@ class TabImpl implements Tab {
+@@ -1739,6 +1747,7 @@ class TabImpl implements Tab, TabInternal {
       * @return iff the AutofillProvider should provide a ViewStructure when prompted.
       */
      boolean providesAutofillStructure() {
@@ -254,56 +295,51 @@ diff --git a/chrome/android/java/src/org/chromium/chrome/browser/tab/TabImpl.jav
          if (!mProfile.isNativeInitialized()) {
              return false;
          }
-@@ -2440,16 +2453,21 @@ class TabImpl implements Tab {
+@@ -2656,8 +2665,15 @@ class TabImpl implements Tab, TabInternal {
       * @return true if the the provider is available for the given WebContents.
       */
      private boolean prepareAutofillProvider(WebContents newWebContents) {
 -        assert isInitialized();
 -        if (!providesAutofillStructure()) {
-+        boolean autofillEnabled = false;
++        boolean autofillEnabled;
 +        if (isIncognito()) {
 +            autofillEnabled = UserPrefs.get(ProfileManager.getLastUsedRegularProfile())
-+                                        .getBoolean(Pref.AUTOFILL_ANDROID_INCOGNITO_ENABLED);
++                    .getBoolean(Pref.AUTOFILL_ANDROID_INCOGNITO_ENABLED);
 +        } else {
 +            autofillEnabled = UserPrefs.get(ProfileManager.getLastUsedRegularProfile())
-+                                        .getBoolean(Pref.AUTOFILL_ANDROID_ENABLED);
++                    .getBoolean(Pref.AUTOFILL_ANDROID_ENABLED);
 +        }
 +        if (!autofillEnabled) {
              maybeLogAutofillProviderDoesntUseVirtualStructureMetric();
-             mAutofillProvider = null;
+             if (mAutofillProvider != null) {
+                 mAutofillProvider.destroy();
+@@ -2665,6 +2681,7 @@ class TabImpl implements Tab, TabInternal {
+             }
              return false; // Autofill provider can't be prepared.
          }
--        if (mAutofillProvider != null) {
--            // Provider already existed. Swapping contents suffices.
--            mAutofillProvider.setWebContents(newWebContents);
--        } else {
 +        assert isInitialized();
-+        if (mAutofillProvider == null) {
-             // TODO: crbug.com/432447902 — Provide only an activity context and push changes.
-             mAutofillProvider =
-                     new AutofillProvider(
-@@ -2459,7 +2477,16 @@ class TabImpl implements Tab {
-                             getContext().getString(R.string.app_name));
-             TabImplJni.get().initializeAutofillIfNecessary(mNativeTabAndroid);
+         if (mAutofillProvider != null) {
+             // Provider already existed. Swapping contents suffices.
+             mAutofillProvider.setWebContents(newWebContents);
+@@ -2683,7 +2700,13 @@ class TabImpl implements Tab, TabInternal {
+                 TabImplJni.get().initializeAutofillIfNecessary(mNativeTabAndroid);
+             }
          }
 -        addAutofillItemsToSelectionActionMenu(newWebContents);
 +        SelectionPopupController selectionController =
 +                SelectionPopupController.fromWebContents(newWebContents);
-+        mAutofillProvider.setWebContents(newWebContents);
-+        mContentView.setWebContents(newWebContents);
 +        BrowserSelectionActionMenuDelegate selectionActionMenuDelegate =
 +                new BrowserSelectionActionMenuDelegate();
 +        selectionActionMenuDelegate.setAutofillSelectionMenuItemHelper(
 +                new AutofillSelectionMenuItemHelper(mAutofillProvider));
 +        selectionController.setSelectionActionMenuDelegate(selectionActionMenuDelegate);
-+
          return true;
      }
  
 diff --git a/chrome/browser/android/tab_android.cc b/chrome/browser/android/tab_android.cc
 --- a/chrome/browser/android/tab_android.cc
 +++ b/chrome/browser/android/tab_android.cc
-@@ -40,6 +40,7 @@
+@@ -47,6 +47,7 @@
  #include "chrome/browser/sync/glue/synced_tab_delegate_android.h"
  #include "chrome/browser/tab/web_contents_state.h"
  #include "chrome/browser/tab_contents/tab_util.h"
@@ -311,7 +347,7 @@ diff --git a/chrome/browser/android/tab_android.cc b/chrome/browser/android/tab_
  #include "chrome/browser/ui/android/context_menu_helper.h"
  #include "chrome/browser/ui/android/tab_model/tab_model.h"
  #include "chrome/browser/ui/android/tab_model/tab_model_list.h"
-@@ -431,8 +432,7 @@ void TabAndroid::InitializeAutofillIfNecessary() {
+@@ -488,8 +489,7 @@ void TabAndroid::InitializeAutofillIfNecessary() {
          ->MaybeInitKeyboardSuppressor();
      return;
    }
@@ -321,10 +357,10 @@ diff --git a/chrome/browser/android/tab_android.cc b/chrome/browser/android/tab_
  
    // We need to initialize the keyboard suppressor before creating any
    // AutofillManagers and after the autofill client is available.
-diff --git a/chrome/browser/autofill/actor/actor_form_filling_service_impl.cc b/chrome/browser/autofill/actor/actor_form_filling_service_impl.cc
---- a/chrome/browser/autofill/actor/actor_form_filling_service_impl.cc
-+++ b/chrome/browser/autofill/actor/actor_form_filling_service_impl.cc
-@@ -427,14 +427,6 @@ GetAutofillManager(const tabs::TabInterface& tab) {
+diff --git a/chrome/browser/autofill/actor/one_time_tokens/actor_one_time_token_filling_service_impl.cc b/chrome/browser/autofill/actor/one_time_tokens/actor_one_time_token_filling_service_impl.cc
+--- a/chrome/browser/autofill/actor/one_time_tokens/actor_one_time_token_filling_service_impl.cc
++++ b/chrome/browser/autofill/actor/one_time_tokens/actor_one_time_token_filling_service_impl.cc
+@@ -80,14 +80,6 @@ GetAutofillManager(const tabs::TabInterface& tab) {
    if (!profile) {
      return base::unexpected(kAutofillNotAvailable);
    }
@@ -342,7 +378,7 @@ diff --git a/chrome/browser/autofill/actor/actor_form_filling_service_impl.cc b/
 diff --git a/chrome/browser/autofill/android/BUILD.gn b/chrome/browser/autofill/android/BUILD.gn
 --- a/chrome/browser/autofill/android/BUILD.gn
 +++ b/chrome/browser/autofill/android/BUILD.gn
-@@ -187,7 +187,7 @@ android_library("bottom_sheet_utils_java") {
+@@ -188,7 +188,7 @@ android_library("test_support_java") {
  generate_jni("jni_headers") {
    sources = [
      "java/src/org/chromium/chrome/browser/autofill/AddressNormalizerFactory.java",
@@ -354,7 +390,7 @@ diff --git a/chrome/browser/autofill/android/BUILD.gn b/chrome/browser/autofill/
 diff --git a/chrome/browser/autofill/android/java/src/org/chromium/chrome/browser/autofill/AutofillClientProviderUtils.java b/chrome/browser/autofill/android/java/src/org/chromium/chrome/browser/autofill/AutofillClientProviderUtils.java
 --- a/chrome/browser/autofill/android/java/src/org/chromium/chrome/browser/autofill/AutofillClientProviderUtils.java
 +++ b/chrome/browser/autofill/android/java/src/org/chromium/chrome/browser/autofill/AutofillClientProviderUtils.java
-@@ -90,9 +90,9 @@ public class AutofillClientProviderUtils {
+@@ -82,9 +82,9 @@ public class AutofillClientProviderUtils {
       * @return {@link AndroidAutofillAvailabilityStatus.AVAILABLE} if Android Autofill can be used
       *     or a reason why it can't.
       */
@@ -379,7 +415,7 @@ diff --git a/chrome/browser/autofill/android/java/src/org/chromium/chrome/browse
 diff --git a/chrome/browser/password_manager/chrome_password_manager_client.cc b/chrome/browser/password_manager/chrome_password_manager_client.cc
 --- a/chrome/browser/password_manager/chrome_password_manager_client.cc
 +++ b/chrome/browser/password_manager/chrome_password_manager_client.cc
-@@ -521,6 +521,12 @@ bool ChromePasswordManagerClient::PromptUserToChooseCredentials(
+@@ -542,6 +542,12 @@ bool ChromePasswordManagerClient::PromptUserToChooseCredentials(
  }
  
  #if BUILDFLAG(IS_ANDROID)
@@ -395,7 +431,7 @@ diff --git a/chrome/browser/password_manager/chrome_password_manager_client.cc b
 diff --git a/chrome/browser/password_manager/chrome_password_manager_client.h b/chrome/browser/password_manager/chrome_password_manager_client.h
 --- a/chrome/browser/password_manager/chrome_password_manager_client.h
 +++ b/chrome/browser/password_manager/chrome_password_manager_client.h
-@@ -161,6 +161,8 @@ class ChromePasswordManagerClient
+@@ -171,6 +171,8 @@ class ChromePasswordManagerClient
        const url::Origin& origin,
        CredentialsCallback callback) override;
  #if BUILDFLAG(IS_ANDROID)
@@ -404,10 +440,40 @@ diff --git a/chrome/browser/password_manager/chrome_password_manager_client.h b/
    void ShowPasswordManagerErrorMessage(
        password_manager::ErrorMessageFlowType flow_type,
        password_manager::PasswordStoreBackendErrorType error_type) override;
+diff --git a/chrome/browser/password_manager/factories/account_password_store_factory.cc b/chrome/browser/password_manager/factories/account_password_store_factory.cc
+--- a/chrome/browser/password_manager/factories/account_password_store_factory.cc
++++ b/chrome/browser/password_manager/factories/account_password_store_factory.cc
+@@ -99,8 +99,9 @@ scoped_refptr<RefcountedKeyedService> BuildPasswordStore(
+   auto password_affiliation_adapter =
+       std::make_unique<password_manager::PasswordAffiliationSourceAdapter>();
+   password_affiliation_adapter->RegisterPasswordStore(ps.get());
+-  CHECK(affiliation_service);
+-  affiliation_service->RegisterSource(std::move(password_affiliation_adapter));
++  if (affiliation_service) {
++    affiliation_service->RegisterSource(std::move(password_affiliation_adapter));
++  }
+   // Clear the stats table from the account store, if marked.
+   MaybeClearStatsTableForSyncToSigninMigration(ps, profile->GetPrefs());
+ #endif  // !BUILDFLAG(IS_ANDROID)
+diff --git a/chrome/browser/password_manager/factories/profile_password_store_factory.cc b/chrome/browser/password_manager/factories/profile_password_store_factory.cc
+--- a/chrome/browser/password_manager/factories/profile_password_store_factory.cc
++++ b/chrome/browser/password_manager/factories/profile_password_store_factory.cc
+@@ -47,9 +47,9 @@ scoped_refptr<RefcountedKeyedService> BuildPasswordStore(
+   DCHECK(!profile->IsOffTheRecord());
+ 
+   affiliations::AffiliationService* affiliation_service = nullptr;
+-#if !BUILDFLAG(IS_ANDROID)
++//#if !BUILDFLAG(IS_ANDROID)
+   affiliation_service = AffiliationServiceFactory::GetForProfile(profile);
+-#endif
++//#endif
+ 
+   scoped_refptr<PasswordStore> ps =
+       base::MakeRefCounted<password_manager::PasswordStore>(
 diff --git a/chrome/browser/ui/android/strings/android_chrome_strings.grd b/chrome/browser/ui/android/strings/android_chrome_strings.grd
 --- a/chrome/browser/ui/android/strings/android_chrome_strings.grd
 +++ b/chrome/browser/ui/android/strings/android_chrome_strings.grd
-@@ -345,6 +345,12 @@ CHAR_LIMIT guidelines:
+@@ -340,6 +340,12 @@ CHAR_LIMIT guidelines:
        <message name="IDS_PREFS_SECTION_ACCOUNT_AND_GOOGLE_SERVICES" desc="Title for the group of account-related entries and google services in Settings. [CHAR_LIMIT=32]">
          You and Google
        </message>
@@ -423,13 +489,26 @@ diff --git a/chrome/browser/ui/android/strings/android_chrome_strings.grd b/chro
 diff --git a/chrome/browser/ui/autofill/autofill_client_provider.cc b/chrome/browser/ui/autofill/autofill_client_provider.cc
 --- a/chrome/browser/ui/autofill/autofill_client_provider.cc
 +++ b/chrome/browser/ui/autofill/autofill_client_provider.cc
-@@ -17,92 +17,14 @@
- #include "chrome/browser/autofill/android/android_autofill_availability_status.h"
- #include "components/android_autofill/browser/android_autofill_client.h"
- #include "components/prefs/android/pref_service_android.h"
+@@ -4,87 +4,18 @@
+ 
+ #include "chrome/browser/ui/autofill/autofill_client_provider.h"
+ 
+-#include "base/check_deref.h"
+-#include "base/metrics/histogram_functions.h"
+ #include "chrome/browser/ui/autofill/chrome_autofill_client.h"
+-#include "components/autofill/core/common/autofill_features.h"
+ #include "components/autofill/core/common/autofill_prefs.h"
+ #include "content/public/browser/web_contents.h"
+ 
+ #if BUILDFLAG(IS_ANDROID)
+-#include "base/android/jni_android.h"
+-#include "chrome/browser/autofill/android/android_autofill_availability_status.h"
+-#include "components/android_autofill/browser/android_autofill_client.h"
+-#include "components/prefs/android/pref_service_android.h"
 -
 -// Must come after all headers that specialize FromJniType() / ToJniType().
 -#include "chrome/browser/autofill/android/jni_headers/AutofillClientProviderUtils_jni.h"
++#include "components/prefs/pref_service.h"
  #endif  // BUILDFLAG(IS_ANDROID)
  
  namespace autofill {
@@ -452,29 +531,13 @@ diff --git a/chrome/browser/ui/autofill/autofill_client_provider.cc b/chrome/bro
 -                            will_reset_pref);
 -}
 -
--// Sets a ahread pref that allows to learn whether deep-links into Chrome's
--// settings are available to use.
--void SetSharedPrefForDeepLink() {
--  Java_AutofillClientProviderUtils_setAutofillOptionsDeepLinkPref(
--      base::android::AttachCurrentThread(),
--
--      base::FeatureList::IsEnabled(
--          autofill::features::kAutofillDeepLinkAutofillOptions));
--}
--
 -// Sets a shared pref that allows external apps to use a ContentResolver to
 -// figure out whether Chrome is using platform autofill over the default.
 -void SetSharedPrefForSettingsContentProvider(bool uses_platform_autofill) {
--  if (base::FeatureList::IsEnabled(
--          autofill::features::kAutofillThirdPartyModeContentProvider)) {
--    Java_AutofillClientProviderUtils_setThirdPartyModePref(
--        base::android::AttachCurrentThread(), uses_platform_autofill);
--  } else {
--    Java_AutofillClientProviderUtils_unsetThirdPartyModePref(
--        base::android::AttachCurrentThread());
--  }
+-  Java_AutofillClientProviderUtils_setThirdPartyModePref(
+-      base::android::AttachCurrentThread(), uses_platform_autofill);
 -}
- 
+-
 -AndroidAutofillAvailabilityStatus GetAndroidAutofillAvailabilityStatus(
 -    PrefService& prefs) {
 -  return static_cast<AndroidAutofillAvailabilityStatus>(
@@ -484,8 +547,7 @@ diff --git a/chrome/browser/ui/autofill/autofill_client_provider.cc b/chrome/bro
 -#endif  // BUILDFLAG(IS_ANDROID)
 -
 -bool UsesVirtualViewStructureForAutofill(PrefService& prefs) {
-+AutofillClientProvider::AutofillClientProvider(PrefService* prefs) {
- #if BUILDFLAG(IS_ANDROID)
+-#if BUILDFLAG(IS_ANDROID)
 -  const AndroidAutofillAvailabilityStatus availability =
 -      GetAndroidAutofillAvailabilityStatus(prefs);
 -  RecordAvailabilityStatus(availability);
@@ -500,10 +562,11 @@ diff --git a/chrome/browser/ui/autofill/autofill_client_provider.cc b/chrome/bro
 -AutofillClientProvider::AutofillClientProvider(PrefService* prefs)
 -    : uses_platform_autofill_(
 -          UsesVirtualViewStructureForAutofill(CHECK_DEREF(prefs))) {
--#if BUILDFLAG(IS_ANDROID)
++AutofillClientProvider::AutofillClientProvider(PrefService* prefs) {
+ #if BUILDFLAG(IS_ANDROID)
 -  RecordWhetherAndroidPrefResets(*prefs, uses_platform_autofill_);
 -  // Ensure the pref is reset if platform autofill is restricted.
-   prefs->SetBoolean(prefs::kAutofillUsingPlatformAutofill,
+-  prefs->SetBoolean(prefs::kAutofillUsingPlatformAutofill,
 -                    uses_platform_autofill_);
 -  if (uses_platform_autofill_) {
 -    // Update the package of the actively used Autofill Service while platform
@@ -513,12 +576,11 @@ diff --git a/chrome/browser/ui/autofill/autofill_client_provider.cc b/chrome/bro
 -        base::android::AttachCurrentThread(), prefs, uses_platform_autofill_);
 -  }
 -  SetSharedPrefForSettingsContentProvider(uses_platform_autofill_);
--  SetSharedPrefForDeepLink();
-+                    true);
++  prefs->SetBoolean(prefs::kAutofillUsingPlatformAutofill, true);
  #endif  // BUILDFLAG(IS_ANDROID)
  }
  
-@@ -110,19 +32,7 @@ AutofillClientProvider::~AutofillClientProvider() = default;
+@@ -92,19 +23,7 @@ AutofillClientProvider::~AutofillClientProvider() = default;
  
  void AutofillClientProvider::CreateClientForWebContents(
      content::WebContents* web_contents) {
@@ -529,8 +591,9 @@ diff --git a/chrome/browser/ui/autofill/autofill_client_provider.cc b/chrome/bro
 -    NOTREACHED();
 -#endif
 -  } else {
-     ChromeAutofillClient::CreateForWebContents(web_contents);
+-    ChromeAutofillClient::CreateForWebContents(web_contents);
 -  }
++  ChromeAutofillClient::CreateForWebContents(web_contents);
  }
  
  }  // namespace autofill
@@ -558,21 +621,35 @@ diff --git a/chrome/browser/ui/autofill/autofill_client_provider.h b/chrome/brow
 diff --git a/chrome/browser/ui/tab_helpers.cc b/chrome/browser/ui/tab_helpers.cc
 --- a/chrome/browser/ui/tab_helpers.cc
 +++ b/chrome/browser/ui/tab_helpers.cc
-@@ -389,9 +389,7 @@ void TabHelpers::AttachTabHelpers(WebContents* web_contents) {
-       web_contents);
-   ChainedBackNavigationTracker::CreateForWebContents(web_contents);
-   chrome_browser_net::NetErrorTabHelper::CreateForWebContents(web_contents);
--  if (!autofill_client_provider.uses_platform_autofill()) {
--    ChromePasswordManagerClient::CreateForWebContents(web_contents);
--  }
-+  ChromePasswordManagerClient::CreateForWebContents(web_contents);
+@@ -397,11 +397,7 @@ void TabHelpers::AttachTabHelpers(WebContents* web_contents,
+   // Password manager and password reuse detection rely on ChromeAutofillClient
+   // initialized by browser autofill, which is gated by enable_browser_autofill.
+   if (enable_browser_autofill) {
+-    autofill::AutofillClientProvider& autofill_client_provider =
+-        autofill::AutofillClientProviderFactory::GetForProfile(profile);
+-    if (!autofill_client_provider.uses_platform_autofill()) {
+-      ChromePasswordManagerClient::CreateForWebContents(web_contents);
+-    }
++    ChromePasswordManagerClient::CreateForWebContents(web_contents);
  #if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
-   ChromePasswordReuseDetectionManagerClient::CreateForWebContents(web_contents);
- #endif
+     ChromePasswordReuseDetectionManagerClient::CreateForWebContents(
+         web_contents);
+diff --git a/components/affiliations/core/browser/affiliation_prefetcher.cc b/components/affiliations/core/browser/affiliation_prefetcher.cc
+--- a/components/affiliations/core/browser/affiliation_prefetcher.cc
++++ b/components/affiliations/core/browser/affiliation_prefetcher.cc
+@@ -41,7 +41,7 @@ AffiliationPrefetcher::~AffiliationPrefetcher() = default;
+ void AffiliationPrefetcher::RegisterSource(
+     std::unique_ptr<AffiliationSource> source) {
+   CHECK(source);
+-  pending_initializations_.push_back(std::move(source));
++  // pending_initializations_.push_back(std::move(source));
+ 
+   // If initialization had already happened, request facets from all sources
+   // again to ensure the affiliations cache gets properly updated, otherwise
 diff --git a/components/android_autofill/browser/BUILD.gn b/components/android_autofill/browser/BUILD.gn
 --- a/components/android_autofill/browser/BUILD.gn
 +++ b/components/android_autofill/browser/BUILD.gn
-@@ -42,6 +42,7 @@ android_library("java") {
+@@ -46,6 +46,7 @@ android_library("java") {
      "java/src/org/chromium/components/autofill/AutofillRequest.java",
      "java/src/org/chromium/components/autofill/AutofillSelectionActionMenuDelegate.java",
      "java/src/org/chromium/components/autofill/AutofillSelectionMenuItemHelper.java",
@@ -583,7 +660,7 @@ diff --git a/components/android_autofill/browser/BUILD.gn b/components/android_a
 diff --git a/components/android_autofill/browser/android_autofill_manager.cc b/components/android_autofill/browser/android_autofill_manager.cc
 --- a/components/android_autofill/browser/android_autofill_manager.cc
 +++ b/components/android_autofill/browser/android_autofill_manager.cc
-@@ -36,6 +36,8 @@ AndroidAutofillManager::~AndroidAutofillManager() {
+@@ -38,6 +38,8 @@ AndroidAutofillManager::~AndroidAutofillManager() {
    Reset();
  }
  
@@ -595,7 +672,7 @@ diff --git a/components/android_autofill/browser/android_autofill_manager.cc b/c
 diff --git a/components/android_autofill/browser/android_autofill_manager.h b/components/android_autofill/browser/android_autofill_manager.h
 --- a/components/android_autofill/browser/android_autofill_manager.h
 +++ b/components/android_autofill/browser/android_autofill_manager.h
-@@ -33,6 +33,8 @@ class AndroidAutofillManager : public AutofillManager,
+@@ -34,6 +34,8 @@ class AndroidAutofillManager : public AutofillManager,
  
    ~AndroidAutofillManager() override;
  
@@ -607,7 +684,7 @@ diff --git a/components/android_autofill/browser/android_autofill_manager.h b/co
 diff --git a/components/android_autofill/browser/java/src/org/chromium/components/autofill/AutofillManagerWrapper.java b/components/android_autofill/browser/java/src/org/chromium/components/autofill/AutofillManagerWrapper.java
 --- a/components/android_autofill/browser/java/src/org/chromium/components/autofill/AutofillManagerWrapper.java
 +++ b/components/android_autofill/browser/java/src/org/chromium/components/autofill/AutofillManagerWrapper.java
-@@ -59,6 +59,7 @@ public class AutofillManagerWrapper {
+@@ -58,6 +58,7 @@ public class AutofillManagerWrapper {
              AutofillManagerWrapper manager = mManager.get();
              if (manager == null) return;
              manager.mIsAutofillInputUiShowing = (event == EVENT_INPUT_SHOWN);
@@ -615,15 +692,15 @@ diff --git a/components/android_autofill/browser/java/src/org/chromium/component
              if (event == EVENT_INPUT_SHOWN) manager.notifyInputUiChange();
          }
      }
-@@ -120,6 +121,7 @@ public class AutofillManagerWrapper {
+@@ -119,6 +120,7 @@ public class AutofillManagerWrapper {
  
          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
              ComponentName componentName = getAutofillServiceComponentName(mAutofillManager);
 +            if (isLoggable()) log("componentName=" + componentName);
              if (componentName != null) {
                  mPackageName = componentName.getPackageName();
-                 mIsAwGCurrentAutofillService =
-@@ -352,7 +354,7 @@ public class AutofillManagerWrapper {
+                 mIsAwGCurrentAutofillService = AWG_PACKAGE_NAME.equals(mPackageName);
+@@ -350,7 +352,7 @@ public class AutofillManagerWrapper {
      /** Always check isLoggable() before call this method. */
      public static void log(String log) {
          // Log.i() instead of Log.d() is used here because Log.d() is stripped out in release build.
@@ -632,7 +709,7 @@ diff --git a/components/android_autofill/browser/java/src/org/chromium/component
      }
  
      public static boolean isLoggable() {
-@@ -366,5 +368,6 @@ public class AutofillManagerWrapper {
+@@ -364,5 +366,6 @@ public class AutofillManagerWrapper {
          // NOTE: See the comment on TAG above for why this is still AwAutofillManager.
          // Check the system setting directly.
          sIsLoggable = Log.isLoggable(TAG, Log.DEBUG);
@@ -642,7 +719,7 @@ diff --git a/components/android_autofill/browser/java/src/org/chromium/component
 diff --git a/components/android_autofill/browser/java/src/org/chromium/components/autofill/AutofillProvider.java b/components/android_autofill/browser/java/src/org/chromium/components/autofill/AutofillProvider.java
 --- a/components/android_autofill/browser/java/src/org/chromium/components/autofill/AutofillProvider.java
 +++ b/components/android_autofill/browser/java/src/org/chromium/components/autofill/AutofillProvider.java
-@@ -252,6 +252,10 @@ public class AutofillProvider {
+@@ -253,6 +253,10 @@ public class AutofillProvider {
       * @return whether query autofill suggestion.
       */
      public boolean shouldQueryAutofillSuggestion() {
@@ -653,23 +730,15 @@ diff --git a/components/android_autofill/browser/java/src/org/chromium/component
          return mRequest != null
                  && mRequest.getFocusField() != null
                  && !getAutofillManagerWrapper().isAutofillInputUiShowing();
-@@ -260,6 +264,7 @@ public class AutofillProvider {
-     public boolean shouldOfferPasskeyEntry() {
-         if (!AndroidAutofillFeatures.ANDROID_AUTOFILL_VIRTUAL_VIEW_STRUCTURE_PASSKEY_LONG_PRESS
-                 .isEnabled()) {
-+            AutofillManagerWrapper.log("calling requestAutofill");
-             return false;
-         }
-         return AutofillProviderJni.get().hasPasskeyRequest(mNativeAutofillProvider);
-@@ -272,6 +277,7 @@ public class AutofillProvider {
+@@ -270,6 +274,7 @@ public class AutofillProvider {
      }
  
      public void queryAutofillSuggestion() {
 +        AutofillManagerWrapper.log("queryAutofillSuggestion start");
          if (shouldQueryAutofillSuggestion()) {
              FocusField focusField = mRequest.getFocusField();
-             getAutofillManagerWrapper()
-@@ -334,6 +340,7 @@ public class AutofillProvider {
+             @Nullable Rect clampedBounds = clampToVisibleBounds(focusField.absBound);
+@@ -334,6 +339,7 @@ public class AutofillProvider {
              float width,
              float height,
              boolean hasServerPrediction) {
@@ -712,21 +781,21 @@ new file mode 100644
 diff --git a/components/autofill/content/browser/content_autofill_driver.cc b/components/autofill/content/browser/content_autofill_driver.cc
 --- a/components/autofill/content/browser/content_autofill_driver.cc
 +++ b/components/autofill/content/browser/content_autofill_driver.cc
-@@ -281,6 +281,13 @@ void RouteToManager(ContentAutofillDriver& source,
-         AutofillManager& manager = target.GetAutofillManager();
-         (manager.*
-          manager_fun)(WithNewVersion(std::forward<ManagerArgs>(args))...);
-+
+@@ -310,6 +310,13 @@ void RouteToManager(
+         (manager.*manager_fun)(
+             WithNewVersion(std::forward<ManagerArgs>(args))...,
+             ContentAutofillDriverAttorney::autofill_manager_pass_key());
 +        raw_ptr<AutofillManager> secondary_autofill_manager =
-+                                    target.secondary_autofill_manager();
++            target.secondary_autofill_manager();
 +        if (secondary_autofill_manager) {
-+          (secondary_autofill_manager->*
-+           manager_fun)(WithNewVersion(std::forward<ManagerArgs>(args))...);
++          (secondary_autofill_manager->*manager_fun)(
++              WithNewVersion(std::forward<ManagerArgs>(args))...,
++              ContentAutofillDriverAttorney::autofill_manager_pass_key());
 +        }
        },
        source, Lift(source, std::forward<ActualArgs>(args))...);
  }
-@@ -701,6 +708,10 @@ ContentAutofillDriver::GetAutofillAgent() {
+@@ -796,6 +803,10 @@ ContentAutofillDriver::GetAutofillAgent() {
    return autofill_agent_;
  }
  
@@ -734,13 +803,13 @@ diff --git a/components/autofill/content/browser/content_autofill_driver.cc b/co
 +  return secondary_autofill_manager_.get();
 +}
 +
- void ContentAutofillDriver::LiftForTest(FormData& form) {
-   form = Lift(*this, form);
- }
+ bool ContentAutofillDriver::IsSafeToFill(
+     const FormFieldData& field,
+     FieldType filled_type,
 diff --git a/components/autofill/content/browser/content_autofill_driver.h b/components/autofill/content/browser/content_autofill_driver.h
 --- a/components/autofill/content/browser/content_autofill_driver.h
 +++ b/components/autofill/content/browser/content_autofill_driver.h
-@@ -136,6 +136,12 @@ class ContentAutofillDriver : public AutofillDriver,
+@@ -146,6 +146,12 @@ class ContentAutofillDriver : public AutofillDriver,
    // AutofillDriverFactory. Called on certain types of navigations.
    void Reset(ContentAutofillDriverFactoryPassKey pass_key);
  
@@ -753,7 +822,7 @@ diff --git a/components/autofill/content/browser/content_autofill_driver.h b/com
    content::RenderFrameHost* render_frame_host() { return &*render_frame_host_; }
    const content::RenderFrameHost* render_frame_host() const {
      return &*render_frame_host_;
-@@ -316,6 +322,10 @@ class ContentAutofillDriver : public AutofillDriver,
+@@ -368,6 +374,10 @@ class ContentAutofillDriver : public AutofillDriver,
    // The factory that created this driver. Outlives `this`.
    const raw_ref<ContentAutofillDriverFactory> owner_;
  
@@ -767,7 +836,7 @@ diff --git a/components/autofill/content/browser/content_autofill_driver.h b/com
 diff --git a/components/autofill/content/browser/content_autofill_driver_factory.cc b/components/autofill/content/browser/content_autofill_driver_factory.cc
 --- a/components/autofill/content/browser/content_autofill_driver_factory.cc
 +++ b/components/autofill/content/browser/content_autofill_driver_factory.cc
-@@ -25,6 +25,12 @@
+@@ -26,6 +26,12 @@
  #include "content/public/browser/web_contents.h"
  #include "third_party/blink/public/common/features.h"
  
@@ -780,7 +849,7 @@ diff --git a/components/autofill/content/browser/content_autofill_driver_factory
  namespace autofill {
  
  class ScopedAutofillManagersObservation;
-@@ -134,6 +140,12 @@ ContentAutofillDriver* ContentAutofillDriverFactory::DriverForFrame(
+@@ -135,6 +141,12 @@ ContentAutofillDriver* ContentAutofillDriverFactory::DriverForFrame(
        return nullptr;
      }
      driver = std::make_unique<ContentAutofillDriver>(render_frame_host, this);
@@ -796,7 +865,7 @@ diff --git a/components/autofill/content/browser/content_autofill_driver_factory
 diff --git a/components/autofill/content/renderer/autofill_agent.cc b/components/autofill/content/renderer/autofill_agent.cc
 --- a/components/autofill/content/renderer/autofill_agent.cc
 +++ b/components/autofill/content/renderer/autofill_agent.cc
-@@ -1551,10 +1551,6 @@ void AutofillAgent::ShowSuggestions(
+@@ -1629,10 +1629,6 @@ void AutofillAgent::ShowSuggestions(
          password_generation_agent_->ShowPasswordGenerationSuggestions(
              input_element, form_cache)) {
        is_popup_possibly_visible_ = true;
@@ -810,7 +879,7 @@ diff --git a/components/autofill/content/renderer/autofill_agent.cc b/components
 diff --git a/components/autofill/content/renderer/password_autofill_agent.cc b/components/autofill/content/renderer/password_autofill_agent.cc
 --- a/components/autofill/content/renderer/password_autofill_agent.cc
 +++ b/components/autofill/content/renderer/password_autofill_agent.cc
-@@ -851,7 +851,10 @@ void PasswordAutofillAgent::UpdatePasswordStateForTextChange(
+@@ -860,7 +860,10 @@ void PasswordAutofillAgent::UpdatePasswordStateForTextChange(
  
  void PasswordAutofillAgent::TrackAutofilledElement(
      const WebFormControlElement& element) {
@@ -822,10 +891,25 @@ diff --git a/components/autofill/content/renderer/password_autofill_agent.cc b/c
        form_util::GetFieldRendererId(element));
  }
  
+diff --git a/components/autofill/core/browser/actor/actor_form_filling_service_impl.cc b/components/autofill/core/browser/actor/actor_form_filling_service_impl.cc
+--- a/components/autofill/core/browser/actor/actor_form_filling_service_impl.cc
++++ b/components/autofill/core/browser/actor/actor_form_filling_service_impl.cc
+@@ -415,11 +415,6 @@ std::optional<FieldGlobalId> GetSafeCreditCardNumberField(
+                              ActorFormFillingError>
+ GetAutofillManager(AutofillClient& client) {
+   using enum ActorFormFillingError;
+-  if (client.UsesPlatformAutofill()) {
+-    // In case of Platform Autofill on Android, the AutofillManager cannot
+-    // be casted to a BrowserAutofillManager.
+-    return base::unexpected(kAutofillNotAvailable);
+-  }
+   if (AutofillManager* autofill_manager =
+           client.GetAutofillManagerForPrimaryMainFrame()) {
+     return static_cast<BrowserAutofillManager&>(*autofill_manager);
 diff --git a/components/autofill/core/browser/foundations/autofill_driver.h b/components/autofill/core/browser/foundations/autofill_driver.h
 --- a/components/autofill/core/browser/foundations/autofill_driver.h
 +++ b/components/autofill/core/browser/foundations/autofill_driver.h
-@@ -172,6 +172,8 @@ class AutofillDriver {
+@@ -186,6 +186,8 @@ class AutofillDriver {
    // Returns the AutofillManager owned by the AutofillDriver.
    virtual AutofillManager& GetAutofillManager() = 0;
  
@@ -851,7 +935,7 @@ diff --git a/components/autofill/core/browser/foundations/autofill_driver_factor
 diff --git a/components/autofill/core/browser/foundations/autofill_manager.h b/components/autofill/core/browser/foundations/autofill_manager.h
 --- a/components/autofill/core/browser/foundations/autofill_manager.h
 +++ b/components/autofill/core/browser/foundations/autofill_manager.h
-@@ -249,6 +249,8 @@ class AutofillManager
+@@ -324,6 +324,8 @@ class AutofillManager
        LifecycleState new_state,
        base::PassKey<AutofillDriverFactory> pass_key);
  
@@ -863,7 +947,7 @@ diff --git a/components/autofill/core/browser/foundations/autofill_manager.h b/c
 diff --git a/components/autofill/core/browser/foundations/browser_autofill_manager.cc b/components/autofill/core/browser/foundations/browser_autofill_manager.cc
 --- a/components/autofill/core/browser/foundations/browser_autofill_manager.cc
 +++ b/components/autofill/core/browser/foundations/browser_autofill_manager.cc
-@@ -912,6 +912,8 @@ base::WeakPtr<AutofillManager> BrowserAutofillManager::GetWeakPtr() {
+@@ -766,6 +766,8 @@ base::WeakPtr<AutofillManager> BrowserAutofillManager::GetWeakPtr() {
    return weak_ptr_factory_.GetWeakPtr();
  }
  
@@ -875,7 +959,7 @@ diff --git a/components/autofill/core/browser/foundations/browser_autofill_manag
 diff --git a/components/autofill/core/browser/foundations/browser_autofill_manager.h b/components/autofill/core/browser/foundations/browser_autofill_manager.h
 --- a/components/autofill/core/browser/foundations/browser_autofill_manager.h
 +++ b/components/autofill/core/browser/foundations/browser_autofill_manager.h
-@@ -452,6 +452,8 @@ class BrowserAutofillManager : public AutofillManager {
+@@ -475,6 +475,8 @@ class BrowserAutofillManager : public AutofillManager {
    // latter check is needed because IPC messages can arrive out of order.
    void UpdateInitialInteractionTimestamp(base::TimeTicks interaction_timestamp);
  
@@ -887,7 +971,7 @@ diff --git a/components/autofill/core/browser/foundations/browser_autofill_manag
 diff --git a/components/autofill/core/common/autofill_prefs.cc b/components/autofill/core/common/autofill_prefs.cc
 --- a/components/autofill/core/common/autofill_prefs.cc
 +++ b/components/autofill/core/common/autofill_prefs.cc
-@@ -89,6 +89,8 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
+@@ -112,6 +112,8 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
    registry->RegisterBooleanPref(kAutofillCreditCardFidoAuthOfferCheckboxState,
                                  true);
  #endif
@@ -896,7 +980,7 @@ diff --git a/components/autofill/core/common/autofill_prefs.cc b/components/auto
    registry->RegisterIntegerPref(kAutocompleteLastVersionRetentionPolicy, 0);
    registry->RegisterStringPref(kAutofillUploadEncodingSeed, "");
    registry->RegisterDictionaryPref(kAutofillVoteUploadEvents);
-@@ -117,7 +119,7 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
+@@ -141,7 +143,7 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
  #endif
  
  #if BUILDFLAG(IS_ANDROID)
@@ -908,7 +992,7 @@ diff --git a/components/autofill/core/common/autofill_prefs.cc b/components/auto
 diff --git a/components/autofill/core/common/autofill_prefs.h b/components/autofill/core/common/autofill_prefs.h
 --- a/components/autofill/core/common/autofill_prefs.h
 +++ b/components/autofill/core/common/autofill_prefs.h
-@@ -153,6 +153,11 @@ inline constexpr char kAutofillWasNameAndEmailProfileUsed[] =
+@@ -207,6 +207,11 @@ inline constexpr char kAutofillWasNameAndEmailProfileUsed[] =
  // retention policy was run.
  inline constexpr char kAutocompleteLastVersionRetentionPolicy[] =
      "autocomplete.retention_policy_last_version";
@@ -923,7 +1007,7 @@ diff --git a/components/autofill/core/common/autofill_prefs.h b/components/autof
 diff --git a/components/password_manager/core/browser/password_form_manager.cc b/components/password_manager/core/browser/password_form_manager.cc
 --- a/components/password_manager/core/browser/password_form_manager.cc
 +++ b/components/password_manager/core/browser/password_form_manager.cc
-@@ -1200,6 +1200,10 @@ void PasswordFormManager::FillNow() {
+@@ -1218,6 +1218,10 @@ void PasswordFormManager::FillNow() {
    }
    autofills_left_--;
  
@@ -937,7 +1021,7 @@ diff --git a/components/password_manager/core/browser/password_form_manager.cc b
 diff --git a/components/password_manager/core/browser/password_manager_client.cc b/components/password_manager/core/browser/password_manager_client.cc
 --- a/components/password_manager/core/browser/password_manager_client.cc
 +++ b/components/password_manager/core/browser/password_manager_client.cc
-@@ -39,6 +39,8 @@ bool PasswordManagerClient::IsAutoSignInEnabled() const {
+@@ -53,6 +53,8 @@ bool PasswordManagerClient::IsAutoSignInEnabled() const {
  }
  
  #if BUILDFLAG(IS_ANDROID)
@@ -949,7 +1033,7 @@ diff --git a/components/password_manager/core/browser/password_manager_client.cc
 diff --git a/components/password_manager/core/browser/password_manager_client.h b/components/password_manager/core/browser/password_manager_client.h
 --- a/components/password_manager/core/browser/password_manager_client.h
 +++ b/components/password_manager/core/browser/password_manager_client.h
-@@ -228,6 +228,8 @@ class PasswordManagerClient {
+@@ -260,6 +260,8 @@ class PasswordManagerClient {
    virtual void ShowKeyboardReplacingSurface(
        PasswordManagerDriver* driver,
        const autofill::PasswordSuggestionRequest& request);

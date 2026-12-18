@@ -19,7 +19,7 @@
 # build-unified workflow lints this).
 #
 Name:           Fluorite_Chromium_Browser
-Version:        150.0.7871.290
+Version:        153.0.8010.37
 Release:        0
 Summary:        Fluorite -- Chromium LTS browser (portable tarball build)
 License:        BSD-3-Clause AND LGPL-2.1-or-later

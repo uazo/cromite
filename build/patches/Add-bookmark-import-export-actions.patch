@@ -13,16 +13,16 @@ License: GPL-3.0-only - https://spdx.org/licenses/GPL-3.0-only.html
 ---
  chrome/android/java/AndroidManifest.xml       |   1 -
  .../menu/bookmark_toolbar_menu_improved.xml   |  14 +
- .../browser/TabbedModeTabDelegateFactory.java |   5 +-
+ .../browser/TabbedModeTabDelegateFactory.java |   7 +-
  .../app/bookmarks/BookmarkActivity.java       |  20 ++
- .../native_page/NativePageFactory.java        |   7 +-
+ .../native_page/NativePageFactory.java        |   9 +-
  chrome/browser/BUILD.gn                       |   7 +
  .../bookmarks/android/bookmark_bridge.cc      | 193 ++++++++++++
  .../bookmarks/android/bookmark_bridge.h       |  30 +-
  .../browser/bookmarks/BookmarkBridge.java     |  39 +++
  .../browser/bookmarks/BookmarkDelegate.java   |  10 +
- .../bookmarks/BookmarkManagerCoordinator.java |   9 +
- .../bookmarks/BookmarkManagerMediator.java    | 283 ++++++++++++++++++
+ .../bookmarks/BookmarkManagerCoordinator.java |   8 +
+ .../bookmarks/BookmarkManagerMediator.java    | 281 ++++++++++++++++++
  .../browser/bookmarks/BookmarkPage.java       |   8 +-
  .../browser/bookmarks/BookmarkToolbar.java    |  27 ++
  .../bookmarks/BookmarkToolbarMediator.java    |   4 +
@@ -51,7 +51,7 @@ License: GPL-3.0-only - https://spdx.org/licenses/GPL-3.0-only.html
  ui/shell_dialogs/select_file_dialog_linux.cc  |   4 +
  ui/shell_dialogs/select_file_dialog_linux.h   |   2 +
  ui/shell_dialogs/select_file_dialog_win.cc    |   5 +
- 40 files changed, 790 insertions(+), 21 deletions(-)
+ 40 files changed, 788 insertions(+), 24 deletions(-)
  create mode 100644 cromite_flags/chrome/browser/about_flags_cc/add-bookmark-import-export-actions.inc
  create mode 100644 cromite_flags/chrome/browser/flags/android/chrome_feature_list_cc/add-bookmark-import-export-actions.inc
  create mode 100644 cromite_flags/chrome/browser/flags/android/chrome_feature_list_h/add-bookmark-import-export-actions.inc
@@ -63,7 +63,7 @@ diff --git a/chrome/android/java/AndroidManifest.xml b/chrome/android/java/Andro
      <uses-permission-sdk-23 android:name="android.permission.BLUETOOTH_SCAN"
                              android:usesPermissionFlags="neverForLocation"/>
  
--    <uses-permission-sdk-23 android:name="android.permission.READ_CONTACTS"/>
+-    <uses-permission-sdk-23 android:name="android.permission.READ_CONTACTS" android:maxSdkVersion="36"/>
      <uses-permission-sdk-23 android:name="android.permission.REORDER_TASKS"/>
  
      <!--  Needed for allowing downloaded APKs to be installed. -->
@@ -94,7 +94,14 @@ diff --git a/chrome/android/java/res/menu/bookmark_toolbar_menu_improved.xml b/c
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/TabbedModeTabDelegateFactory.java b/chrome/android/java/src/org/chromium/chrome/browser/TabbedModeTabDelegateFactory.java
 --- a/chrome/android/java/src/org/chromium/chrome/browser/TabbedModeTabDelegateFactory.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/TabbedModeTabDelegateFactory.java
-@@ -11,6 +11,7 @@ import org.chromium.base.supplier.NonNullObservableSupplier;
+@@ -4,13 +4,12 @@
+ 
+ package org.chromium.chrome.browser;
+ 
+-import android.app.Activity;
+-
+ import org.chromium.base.supplier.MonotonicObservableSupplier;
+ import org.chromium.base.supplier.NonNullObservableSupplier;
  import org.chromium.base.supplier.OneshotSupplier;
  import org.chromium.build.annotations.NullMarked;
  import org.chromium.build.annotations.Nullable;
@@ -102,7 +109,7 @@ diff --git a/chrome/android/java/src/org/chromium/chrome/browser/TabbedModeTabDe
  import org.chromium.chrome.browser.app.tab_activity_glue.ActivityTabWebContentsDelegateAndroid;
  import org.chromium.chrome.browser.back_press.BackPressManager;
  import org.chromium.chrome.browser.browser_controls.BrowserControlsStateProvider;
-@@ -61,7 +62,7 @@ import java.util.function.Supplier;
+@@ -62,7 +61,7 @@ import java.util.function.Supplier;
   */
  @NullMarked
  public class TabbedModeTabDelegateFactory implements TabDelegateFactory {
@@ -111,7 +118,7 @@ diff --git a/chrome/android/java/src/org/chromium/chrome/browser/TabbedModeTabDe
      private final BrowserControlsVisibilityDelegate mAppBrowserControlsVisibilityDelegate;
      private final Supplier<@Nullable ShareDelegate> mShareDelegateSupplier;
      private final Supplier<@Nullable EphemeralTabCoordinator> mEphemeralTabCoordinatorSupplier;
-@@ -93,7 +94,7 @@ public class TabbedModeTabDelegateFactory implements TabDelegateFactory {
+@@ -95,7 +94,7 @@ public class TabbedModeTabDelegateFactory implements TabDelegateFactory {
      private final RecentlyClosedEntriesManager mRecentlyClosedEntriesManager;
  
      public TabbedModeTabDelegateFactory(
@@ -132,7 +139,7 @@ diff --git a/chrome/android/java/src/org/chromium/chrome/browser/app/bookmarks/B
  import android.content.ComponentName;
  import android.content.Intent;
  import android.text.TextUtils;
-@@ -125,6 +127,9 @@ public class BookmarkActivity extends SnackbarActivity {
+@@ -131,6 +133,9 @@ public class BookmarkActivity extends SnackbarActivity {
          mOnKeyDownHandler =
                  BackPressHelper.create(
                          this, getOnBackPressedDispatcher(), mBookmarkManagerCoordinator);
@@ -142,7 +149,7 @@ diff --git a/chrome/android/java/src/org/chromium/chrome/browser/app/bookmarks/B
      }
  
      @Override
-@@ -167,6 +172,21 @@ public class BookmarkActivity extends SnackbarActivity {
+@@ -173,6 +178,21 @@ public class BookmarkActivity extends SnackbarActivity {
          }
      }
  
@@ -167,7 +174,7 @@ diff --git a/chrome/android/java/src/org/chromium/chrome/browser/app/bookmarks/B
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/native_page/NativePageFactory.java b/chrome/android/java/src/org/chromium/chrome/browser/native_page/NativePageFactory.java
 --- a/chrome/android/java/src/org/chromium/chrome/browser/native_page/NativePageFactory.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/native_page/NativePageFactory.java
-@@ -28,6 +28,7 @@ import org.chromium.build.annotations.NullMarked;
+@@ -29,6 +29,7 @@ import org.chromium.build.annotations.NullMarked;
  import org.chromium.build.annotations.Nullable;
  import org.chromium.chrome.R;
  import org.chromium.chrome.browser.RecentlyClosedEntriesManager;
@@ -175,7 +182,7 @@ diff --git a/chrome/android/java/src/org/chromium/chrome/browser/native_page/Nat
  import org.chromium.chrome.browser.app.download.home.DownloadPage;
  import org.chromium.chrome.browser.back_press.BackPressManager;
  import org.chromium.chrome.browser.bookmarks.BookmarkPage;
-@@ -82,7 +83,7 @@ import java.util.function.Supplier;
+@@ -87,7 +88,7 @@ import java.util.function.Supplier;
   */
  @NullMarked
  public class NativePageFactory {
@@ -184,8 +191,8 @@ diff --git a/chrome/android/java/src/org/chromium/chrome/browser/native_page/Nat
      private final BottomSheetController mBottomSheetController;
      private final BrowserControlsManager mBrowserControlsManager;
      private final Supplier<@Nullable Tab> mCurrentTabSupplier;
-@@ -108,7 +109,7 @@ public class NativePageFactory {
-     private final RecentlyClosedEntriesManager mRecentlyClosedEntriesManager;
+@@ -115,7 +116,7 @@ public class NativePageFactory {
+     private @Nullable PdfFragmentViewTrackerImpl mPdfFragmentViewTracker;
  
      public NativePageFactory(
 -            Activity activity,
@@ -193,7 +200,7 @@ diff --git a/chrome/android/java/src/org/chromium/chrome/browser/native_page/Nat
              BottomSheetController sheetController,
              BrowserControlsManager browserControlsManager,
              Supplier<@Nullable Tab> currentTabSupplier,
-@@ -189,7 +190,7 @@ public class NativePageFactory {
+@@ -199,7 +200,7 @@ public class NativePageFactory {
  
      @VisibleForTesting
      static class NativePageBuilder {
@@ -202,11 +209,20 @@ diff --git a/chrome/android/java/src/org/chromium/chrome/browser/native_page/Nat
          private final BottomSheetController mBottomSheetController;
          private final Supplier<NewTabPageCreationTracker> mNewTabPageCreationTracker;
          private final BrowserControlsManager mBrowserControlsManager;
+@@ -224,7 +225,7 @@ public class NativePageFactory {
+         private final RecentlyClosedEntriesManager mRecentlyClosedEntriesManager;
+ 
+         public NativePageBuilder(
+-                Activity activity,
++                ChromeActivity activity,
+                 Supplier<NewTabPageCreationTracker> newTabPageCreationTracker,
+                 BottomSheetController sheetController,
+                 BrowserControlsManager browserControlsManager,
 diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
-@@ -1060,6 +1060,13 @@ static_library("browser") {
-     "webauthn/webauthn_switches.cc",
+@@ -873,6 +873,13 @@ source_set("core") {
+     "universal_web_contents_observers.cc",
    ]
  
 +  if (is_android) {
@@ -222,7 +238,7 @@ diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
 diff --git a/chrome/browser/bookmarks/android/bookmark_bridge.cc b/chrome/browser/bookmarks/android/bookmark_bridge.cc
 --- a/chrome/browser/bookmarks/android/bookmark_bridge.cc
 +++ b/chrome/browser/bookmarks/android/bookmark_bridge.cc
-@@ -64,6 +64,28 @@
+@@ -65,6 +65,28 @@
  #include "content/public/browser/web_contents.h"
  #include "url/gurl.h"
  
@@ -251,7 +267,7 @@ diff --git a/chrome/browser/bookmarks/android/bookmark_bridge.cc b/chrome/browse
  // Must come after all headers that specialize FromJniType() / ToJniType().
  #include "chrome/browser/bookmarks/android/jni_headers/BookmarkBridge_jni.h"
  
-@@ -293,6 +315,10 @@ BookmarkBridge::~BookmarkBridge() {
+@@ -296,6 +318,10 @@ BookmarkBridge::~BookmarkBridge() {
    partner_bookmarks_shim_observation_.Reset();
    bookmark_model_observation_.Reset();
    profile_observation_.Reset();
@@ -262,7 +278,7 @@ diff --git a/chrome/browser/bookmarks/android/bookmark_bridge.cc b/chrome/browse
  }
  
  void BookmarkBridge::Destroy(JNIEnv* env) {
-@@ -841,6 +867,173 @@ int32_t BookmarkBridge::GetTotalBookmarkCount(JNIEnv* env,
+@@ -854,6 +880,173 @@ int32_t BookmarkBridge::GetTotalBookmarkCount(JNIEnv* env,
    return count;
  }
  
@@ -528,7 +544,7 @@ diff --git a/chrome/browser/bookmarks/android/bookmark_bridge.h b/chrome/browser
 diff --git a/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/browser/bookmarks/BookmarkBridge.java b/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/browser/bookmarks/BookmarkBridge.java
 --- a/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/browser/bookmarks/BookmarkBridge.java
 +++ b/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/browser/bookmarks/BookmarkBridge.java
-@@ -36,6 +36,9 @@ import org.chromium.url.GURL;
+@@ -37,6 +37,9 @@ import org.chromium.url.GURL;
  import java.util.ArrayList;
  import java.util.List;
  
@@ -538,7 +554,7 @@ diff --git a/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/brows
  /**
   * Provides the communication channel for Android to fetch and manipulate the bookmark model stored
   * in native.
-@@ -53,6 +56,9 @@ class BookmarkBridge {
+@@ -54,6 +57,9 @@ class BookmarkBridge {
      private boolean mIsNativeBookmarkModelLoaded;
      private boolean mInitializedPartnerBookmarks;
  
@@ -548,7 +564,7 @@ diff --git a/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/brows
      // Lazily set pseudo-constants. These should never change at runtime. Used to avoid crossing
      // JNI to fetch information.
      private @Nullable BookmarkId mRootFolderId;
-@@ -500,6 +506,35 @@ class BookmarkBridge {
+@@ -502,6 +508,35 @@ class BookmarkBridge {
                  .getTotalBookmarkCount(mNativeBookmarkBridge, id.getId(), id.getType());
      }
  
@@ -584,7 +600,7 @@ diff --git a/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/brows
      /**
       * Synchronously gets a list of bookmarks that match the specified search query.
       *
-@@ -1108,6 +1143,10 @@ class BookmarkBridge {
+@@ -1110,6 +1145,10 @@ class BookmarkBridge {
          void getChildIds(
                  long nativeBookmarkBridge, long id, int type, List<BookmarkId> bookmarksList);
  
@@ -598,7 +614,7 @@ diff --git a/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/brows
 diff --git a/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/browser/bookmarks/BookmarkDelegate.java b/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/browser/bookmarks/BookmarkDelegate.java
 --- a/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/browser/bookmarks/BookmarkDelegate.java
 +++ b/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/browser/bookmarks/BookmarkDelegate.java
-@@ -67,6 +67,16 @@ public interface BookmarkDelegate {
+@@ -75,6 +75,16 @@ public interface BookmarkDelegate {
      /** Shows the search UI. */
      void openSearchUi();
  
@@ -618,16 +634,15 @@ diff --git a/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/brows
 diff --git a/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/browser/bookmarks/BookmarkManagerCoordinator.java b/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/browser/bookmarks/BookmarkManagerCoordinator.java
 --- a/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/browser/bookmarks/BookmarkManagerCoordinator.java
 +++ b/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/browser/bookmarks/BookmarkManagerCoordinator.java
-@@ -66,6 +66,8 @@ import org.chromium.ui.base.ActivityResultTracker;
- import org.chromium.ui.base.Clipboard;
- import org.chromium.ui.base.WindowAndroid;
- import org.chromium.ui.edge_to_edge.EdgeToEdgePadAdjuster;
+@@ -65,6 +65,7 @@ import org.chromium.components.image_fetcher.ImageFetcherConfig;
+ import org.chromium.components.image_fetcher.ImageFetcherFactory;
+ import org.chromium.ui.KeyboardVisibilityDelegate;
+ import org.chromium.ui.base.ActivityResultTracker;
 +import org.chromium.ui.base.ActivityWindowAndroid;
-+import org.chromium.ui.modaldialog.ModalDialogManager;
- import org.chromium.ui.modaldialog.ModalDialogManager;
- import org.chromium.ui.modaldialog.ModalDialogManager.ModalDialogType;
- import org.chromium.ui.modelutil.MVCListAdapter.ListItem;
-@@ -369,6 +371,13 @@ public class BookmarkManagerCoordinator
+ import org.chromium.ui.base.Clipboard;
+ import org.chromium.ui.base.ViewUtils;
+ import org.chromium.ui.base.WindowAndroid;
+@@ -440,6 +441,13 @@ public class BookmarkManagerCoordinator
  
      // Public API implementation.
  
@@ -640,11 +655,11 @@ diff --git a/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/brows
 +
      /** Destroys and cleans up itself. This must be called after done using this class. */
      public void onDestroyed() {
-         RecordUserAction.record("MobileBookmarkManagerClose");
+         if (mSearchBoxChangeProcessor != null) {
 diff --git a/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/browser/bookmarks/BookmarkManagerMediator.java b/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/browser/bookmarks/BookmarkManagerMediator.java
 --- a/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/browser/bookmarks/BookmarkManagerMediator.java
 +++ b/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/browser/bookmarks/BookmarkManagerMediator.java
-@@ -68,6 +68,8 @@ import org.chromium.components.commerce.core.ShoppingService;
+@@ -72,6 +72,8 @@ import org.chromium.components.commerce.core.ShoppingService;
  import org.chromium.components.commerce.core.SubscriptionsObserver;
  import org.chromium.components.power_bookmarks.PowerBookmarkMeta;
  import org.chromium.components.power_bookmarks.PowerBookmarkType;
@@ -653,7 +668,7 @@ diff --git a/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/brows
  import org.chromium.ui.accessibility.AccessibilityState;
  import org.chromium.ui.base.Clipboard;
  import org.chromium.ui.base.DeviceFormFactor;
-@@ -91,6 +93,47 @@ import java.util.function.BooleanSupplier;
+@@ -95,6 +97,46 @@ import java.util.function.BooleanSupplier;
  import java.util.function.Consumer;
  import java.util.function.Predicate;
  
@@ -683,7 +698,6 @@ diff --git a/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/brows
 +import org.chromium.chrome.browser.IntentHandler;
 +import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
 +import org.chromium.chrome.browser.download.DownloadLocationDialogType;
-+import org.chromium.chrome.browser.download.settings.DownloadLocationHelperImpl;
 +import org.chromium.chrome.browser.download.dialogs.DownloadLocationDialogController;
 +import org.chromium.chrome.browser.download.dialogs.DownloadLocationDialogCoordinator;
 +import org.chromium.chrome.browser.download.dialogs.DownloadLocationCustomView;
@@ -701,7 +715,7 @@ diff --git a/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/brows
  /** Responsible for BookmarkManager business logic. */
  // TODO(crbug.com/40256938): Remove BookmarkDelegate if possible.
  @NullMarked
-@@ -101,6 +144,9 @@ class BookmarkManagerMediator
+@@ -105,6 +147,9 @@ class BookmarkManagerMediator
  
      private static boolean sPreventLoadingForTesting;
  
@@ -711,7 +725,7 @@ diff --git a/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/brows
      /** Keeps track of whether drag is enabled / active for bookmark lists. */
      private class BookmarkDragStateDelegate implements DragStateDelegate {
          private BookmarkDelegate mBookmarkDelegate;
-@@ -651,6 +697,14 @@ class BookmarkManagerMediator
+@@ -652,6 +697,14 @@ class BookmarkManagerMediator
          mNativePage = nativePage;
      }
  
@@ -726,7 +740,7 @@ diff --git a/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/brows
      /** See BookmarkManager(Coordinator)#updateForUrl */
      void updateForUrl(String url) {
          // Bookmark model is null if the manager has been destroyed.
-@@ -819,6 +873,235 @@ class BookmarkManagerMediator
+@@ -828,6 +881,234 @@ class BookmarkManagerMediator
          }
      }
  
@@ -864,8 +878,7 @@ diff --git a/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/brows
 +                mCustomView = (DownloadLocationCustomView) LayoutInflater.from(context).inflate(
 +                        R.layout.download_location_dialog, null);
 +                mCustomView.initialize(DownloadLocationDialogType.DEFAULT, /*totalBytes*/ 0,
-+                    (isChecked) -> {},
-+                    new DownloadLocationHelperImpl(mProfile));
++                    (isChecked) -> {});
 +                mCustomView.setTitle(context.getString(R.string.export_bookmarks_alert_title));
 +                mCustomView.setFileName(standardBoorkmarkName);
 +                mCustomView.mDontShowAgain.setVisibility(View.GONE);
@@ -984,7 +997,7 @@ diff --git a/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/brows
              SnackbarManager snackbarManager,
              Supplier<BottomSheetController> bottomSheetControllerSupplier,
              ActivityResultTracker activityResultTracker,
-@@ -87,6 +90,9 @@ public class BookmarkPage extends BasicNativePage {
+@@ -88,6 +91,9 @@ public class BookmarkPage extends BasicNativePage {
                          backPressManager);
  
          mBookmarkManagerCoordinator.setBasicNativePage(this);
@@ -1055,7 +1068,7 @@ diff --git a/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/brows
 diff --git a/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/browser/bookmarks/BookmarkToolbarMediator.java b/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/browser/bookmarks/BookmarkToolbarMediator.java
 --- a/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/browser/bookmarks/BookmarkToolbarMediator.java
 +++ b/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/browser/bookmarks/BookmarkToolbarMediator.java
-@@ -148,6 +148,10 @@ class BookmarkToolbarMediator
+@@ -152,6 +152,10 @@ class BookmarkToolbarMediator
                      mBookmarkDelegate = bookmarkDelegate;
                      mModel.set(
                              BookmarkToolbarProperties.NAVIGATE_BACK_RUNNABLE, this::onNavigateBack);
@@ -1109,7 +1122,7 @@ diff --git a/chrome/browser/bookmarks/android/java/src/org/chromium/chrome/brows
 diff --git a/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/dialogs/DownloadLocationCustomView.java b/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/dialogs/DownloadLocationCustomView.java
 --- a/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/dialogs/DownloadLocationCustomView.java
 +++ b/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/dialogs/DownloadLocationCustomView.java
-@@ -50,7 +50,7 @@ public class DownloadLocationCustomView extends ScrollView
+@@ -44,7 +44,7 @@ public class DownloadLocationCustomView extends ScrollView implements OnCheckedC
      private TextView mFileSize;
      private Spinner mFileLocation;
      private TextView mLocationAvailableSpace;
@@ -1118,7 +1131,7 @@ diff --git a/chrome/browser/download/android/java/src/org/chromium/chrome/browse
      private @DownloadLocationDialogType int mDialogType;
      private long mTotalBytes;
      private @Nullable Callback<Boolean> mOnClickedCallback;
-@@ -75,7 +75,7 @@ public class DownloadLocationCustomView extends ScrollView
+@@ -67,7 +67,7 @@ public class DownloadLocationCustomView extends ScrollView implements OnCheckedC
          mDontShowAgain = findViewById(R.id.show_again_checkbox);
      }
  
@@ -1126,8 +1139,8 @@ diff --git a/chrome/browser/download/android/java/src/org/chromium/chrome/browse
 +    public void initialize(
              @DownloadLocationDialogType int dialogType,
              long totalBytes,
-             Callback<Boolean> onClickedCallback,
-@@ -133,7 +133,7 @@ public class DownloadLocationCustomView extends ScrollView
+             Callback<Boolean> onClickedCallback) {
+@@ -122,7 +122,7 @@ public class DownloadLocationCustomView extends ScrollView implements OnCheckedC
      /**
       * @return The text that the user inputted as the name of the file.
       */
@@ -1136,7 +1149,7 @@ diff --git a/chrome/browser/download/android/java/src/org/chromium/chrome/browse
          if (mFileName == null || mFileName.getText() == null) return null;
          return mFileName.getText().toString();
      }
-@@ -141,7 +141,7 @@ public class DownloadLocationCustomView extends ScrollView
+@@ -130,7 +130,7 @@ public class DownloadLocationCustomView extends ScrollView implements OnCheckedC
      /**
       * @return The file path based on what the user selected as the location of the file.
       */
@@ -1148,9 +1161,9 @@ diff --git a/chrome/browser/download/android/java/src/org/chromium/chrome/browse
 diff --git a/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/dialogs/DownloadLocationDialogCoordinator.java b/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/dialogs/DownloadLocationDialogCoordinator.java
 --- a/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/dialogs/DownloadLocationDialogCoordinator.java
 +++ b/chrome/browser/download/android/java/src/org/chromium/chrome/browser/download/dialogs/DownloadLocationDialogCoordinator.java
-@@ -43,13 +43,13 @@ import java.util.ArrayList;
- @NullMarked
- public class DownloadLocationDialogCoordinator implements ModalDialogProperties.Controller {
+@@ -49,13 +49,13 @@ import java.util.ArrayList;
+ public class DownloadLocationDialogCoordinator
+         implements ModalDialogProperties.Controller, DownloadDirectoryAdapter.Delegate {
      private DownloadLocationDialogController mController;
 -    private @Nullable PropertyModel mDialogModel;
 +    protected @Nullable PropertyModel mDialogModel;
@@ -1165,7 +1178,7 @@ diff --git a/chrome/browser/download/android/java/src/org/chromium/chrome/browse
  
      private long mTotalBytes;
      private @DownloadLocationDialogType int mDialogType;
-@@ -57,7 +57,7 @@ public class DownloadLocationDialogCoordinator implements ModalDialogProperties.
+@@ -63,7 +63,7 @@ public class DownloadLocationDialogCoordinator
      private @Nullable Context mContext;
  
      private boolean mHasMultipleDownloadLocations;
@@ -1173,8 +1186,8 @@ diff --git a/chrome/browser/download/android/java/src/org/chromium/chrome/browse
 +    protected @Nullable Profile mProfile;
  
      private boolean mLocationDialogManaged;
- 
-@@ -154,7 +154,7 @@ public class DownloadLocationDialogCoordinator implements ModalDialogProperties.
+     private @Nullable DownloadDirectoryAdapter mDirectoryAdapter;
+@@ -179,7 +179,7 @@ public class DownloadLocationDialogCoordinator
       * Called after retrieved the download directory options.
       * @param dirs An list of available download directories.
       */
@@ -1186,29 +1199,29 @@ diff --git a/chrome/browser/download/android/java/src/org/chromium/chrome/browse
 diff --git a/chrome/browser/flags/android/chrome_feature_list.cc b/chrome/browser/flags/android/chrome_feature_list.cc
 --- a/chrome/browser/flags/android/chrome_feature_list.cc
 +++ b/chrome/browser/flags/android/chrome_feature_list.cc
-@@ -279,6 +279,7 @@ const base::Feature* const kFeaturesExposedToJava[] = {
-     &kBlockIntentsWhileLocked,
+@@ -294,6 +294,7 @@ const base::Feature* const kFeaturesExposedToJava[] = {
      &kBookmarkPaneAndroid,
-     &kBottomSheetAsBrowserControls,
+     &kBookmarksBarContextMenu,
+     &kBookmarksBarNTP,
 +    &kBookmarksExportUseSaf,
+     &kBottomSheetAsBrowserControls,
+     &kBottomSheetOnDesktopWindowing,
      &kBrowserControlsDebugging,
-     &kBrowserControlsEarlyResize,
-     &kBrowserControlsPersistsOnCvh,
 diff --git a/chrome/browser/flags/android/java/src/org/chromium/chrome/browser/flags/ChromeFeatureList.java b/chrome/browser/flags/android/java/src/org/chromium/chrome/browser/flags/ChromeFeatureList.java
 --- a/chrome/browser/flags/android/java/src/org/chromium/chrome/browser/flags/ChromeFeatureList.java
 +++ b/chrome/browser/flags/android/java/src/org/chromium/chrome/browser/flags/ChromeFeatureList.java
-@@ -724,6 +724,7 @@ public abstract class ChromeFeatureList {
-             "UseLibunwindstackNativeUnwinderAndroid";
-     public static final String VERIFY_QWACS = "VerifyQWACs";
-     public static final String VISITED_URL_RANKING_SERVICE = "VisitedURLRankingService";
+@@ -403,6 +403,7 @@ public abstract class ChromeFeatureList {
+     public static final String BOOKMARKS_BAR_CONTEXT_MENU = "BookmarksBarContextMenu";
+     public static final String BOOKMARKS_BAR_NTP = "BookmarksBarNTP";
+     public static final String BOOKMARK_PANE_ANDROID = "BookmarkPaneAndroid";
 +    public static final String BOOKMARKS_EXPORT_USESAF = "BookmarksExportUseSaf";
-     public static final String WEB_APK_BACKUP_AND_RESTORE_BACKEND = "WebApkBackupAndRestoreBackend";
-     public static final String WEB_APK_INSTALL_FAILURE_NOTIFICATION =
-             "WebApkInstallFailureNotification";
+     public static final String BOTTOM_SHEET_AS_BROWSER_CONTROLS = "BottomSheetAsBrowserControls";
+     public static final String BOTTOM_SHEET_ON_DESKTOP_WINDOWING = "BottomSheetOnDesktopWindowing";
+     public static final String BROWSER_CONTROLS_DEBUGGING = "BrowserControlsDebugging";
 diff --git a/chrome/browser/importer/profile_writer.cc b/chrome/browser/importer/profile_writer.cc
 --- a/chrome/browser/importer/profile_writer.cc
 +++ b/chrome/browser/importer/profile_writer.cc
-@@ -126,6 +126,16 @@ void ProfileWriter::AddBookmarks(
+@@ -127,6 +127,16 @@ void ProfileWriter::AddBookmarks(
      return;
  
    BookmarkModel* model = BookmarkModelFactory::GetForBrowserContext(profile_);
@@ -1251,16 +1264,16 @@ diff --git a/chrome/browser/importer/profile_writer.h b/chrome/browser/importer/
 diff --git a/chrome/browser/preferences/android/java/src/org/chromium/chrome/browser/preferences/ChromePreferenceKeys.java b/chrome/browser/preferences/android/java/src/org/chromium/chrome/browser/preferences/ChromePreferenceKeys.java
 --- a/chrome/browser/preferences/android/java/src/org/chromium/chrome/browser/preferences/ChromePreferenceKeys.java
 +++ b/chrome/browser/preferences/android/java/src/org/chromium/chrome/browser/preferences/ChromePreferenceKeys.java
-@@ -140,6 +140,8 @@ public final class ChromePreferenceKeys {
+@@ -136,6 +136,8 @@ public final class ChromePreferenceKeys {
              "enhanced_bookmark_last_used_parent_folder";
      public static final String BOOKMARKS_SORT_ORDER = "Chrome.Bookmarks.BookmarkRowSortOrder";
      public static final String BOOKMARKS_VISUALS_PREF = "Chrome.Bookmarks.BookmarkRowDisplay";
 +    public static final String BOOKMARKS_LAST_EXPORT_URI =
 +            "Chrome.Bookmarks.Last_Export_Uri";
  
-     /** Whether Chrome is set as the default browser. Default value is false. */
-     public static final String CHROME_DEFAULT_BROWSER = "applink.chrome_default_browser";
-@@ -1131,6 +1133,7 @@ public final class ChromePreferenceKeys {
+     /** Whether the GLIC button is enabled by the user in the bottom bar. */
+     public static final String BOTTOM_BAR_GLIC_BUTTON_ENABLED =
+@@ -1200,6 +1202,7 @@ public final class ChromePreferenceKeys {
                  AUXILIARY_SEARCH_SCHEMA_VERSION,
                  APP_LAUNCH_LAST_KNOWN_ACTIVE_TAB_STATE,
                  APP_LAUNCH_SEARCH_ENGINE_HAD_LOGO,
@@ -1271,7 +1284,7 @@ diff --git a/chrome/browser/preferences/android/java/src/org/chromium/chrome/bro
 diff --git a/chrome/browser/ui/android/strings/android_chrome_strings.grd b/chrome/browser/ui/android/strings/android_chrome_strings.grd
 --- a/chrome/browser/ui/android/strings/android_chrome_strings.grd
 +++ b/chrome/browser/ui/android/strings/android_chrome_strings.grd
-@@ -277,6 +277,24 @@ CHAR_LIMIT guidelines:
+@@ -272,6 +272,24 @@ CHAR_LIMIT guidelines:
        <message name="IDS_NOTIFICATION_CATEGORY_SITES" desc="Label for notifications from websites, within a list of notification categories. [CHAR_LIMIT=32]">
          Sites
        </message>
@@ -1299,7 +1312,7 @@ diff --git a/chrome/browser/ui/android/strings/android_chrome_strings.grd b/chro
 diff --git a/chrome/utility/BUILD.gn b/chrome/utility/BUILD.gn
 --- a/chrome/utility/BUILD.gn
 +++ b/chrome/utility/BUILD.gn
-@@ -215,6 +215,13 @@ static_library("utility") {
+@@ -217,6 +217,13 @@ static_library("utility") {
      deps += [ "//chrome/services/pdf:lib" ]
    }
  
@@ -1316,9 +1329,9 @@ diff --git a/chrome/utility/BUILD.gn b/chrome/utility/BUILD.gn
 diff --git a/chrome/utility/importer/bookmarks_file_importer.cc b/chrome/utility/importer/bookmarks_file_importer.cc
 --- a/chrome/utility/importer/bookmarks_file_importer.cc
 +++ b/chrome/utility/importer/bookmarks_file_importer.cc
-@@ -103,8 +103,12 @@ void BookmarksFileImporter::StartImport(
-       user_data_importer::ParseBookmarksUnsafe(raw_html);
- 
+@@ -125,8 +125,12 @@ void BookmarksFileImporter::OnBookmarksParsed(
+         html_parser,
+     user_data_importer::BookmarkParser::ParsedBookmarks parsed_bookmarks) {
    if (!parsed_bookmarks.bookmarks.empty()) {
 +#if BUILDFLAG(IS_ANDROID)
 +    std::u16string first_folder_name;
@@ -1435,7 +1448,7 @@ diff --git a/ui/android/java/src/org/chromium/ui/base/SelectFileDialog.java b/ui
      /**
       * Creates and starts an intent based on the passed fileTypes and capture value.
       *
-@@ -407,7 +420,7 @@ public class SelectFileDialog implements WindowAndroid.IntentCallback, PhotoPick
+@@ -404,7 +417,7 @@ public class SelectFileDialog implements WindowAndroid.IntentCallback, PhotoPick
          List<String> missingPermissions = new ArrayList<>();
          String storagePermission = Manifest.permission.READ_EXTERNAL_STORAGE;
          boolean shouldUsePhotoPicker = shouldUsePhotoPicker();
@@ -1444,7 +1457,7 @@ diff --git a/ui/android/java/src/org/chromium/ui/base/SelectFileDialog.java b/ui
              // The permission scenario for accessing media has evolved a bit over the years:
              // Early on, READ_EXTERNAL_STORAGE was required to access media, but that permission was
              // later deprecated. In its place (starting with Android T) READ_MEDIA_IMAGES and
-@@ -447,7 +460,7 @@ public class SelectFileDialog implements WindowAndroid.IntentCallback, PhotoPick
+@@ -444,7 +457,7 @@ public class SelectFileDialog implements WindowAndroid.IntentCallback, PhotoPick
  
                                  // TODO(finnur): Remove once we figure out the cause of
                                  // crbug.com/950024.
@@ -1453,7 +1466,7 @@ diff --git a/ui/android/java/src/org/chromium/ui/base/SelectFileDialog.java b/ui
                                      if (permissions.length != requestPermissions.length) {
                                          throw new RuntimeException(
                                                  String.format(
-@@ -464,7 +477,7 @@ public class SelectFileDialog implements WindowAndroid.IntentCallback, PhotoPick
+@@ -461,7 +474,7 @@ public class SelectFileDialog implements WindowAndroid.IntentCallback, PhotoPick
                                      }
                                  }
  
@@ -1462,7 +1475,7 @@ diff --git a/ui/android/java/src/org/chromium/ui/base/SelectFileDialog.java b/ui
                                      if (permissions[i].equals(storagePermission)
                                              || permissions[i].equals(
                                                      Manifest.permission.READ_MEDIA_IMAGES)
-@@ -775,6 +788,7 @@ public class SelectFileDialog implements WindowAndroid.IntentCallback, PhotoPick
+@@ -772,6 +785,7 @@ public class SelectFileDialog implements WindowAndroid.IntentCallback, PhotoPick
                  mimeTypes.add(mimeType);
              }
          }
@@ -1470,7 +1483,7 @@ diff --git a/ui/android/java/src/org/chromium/ui/base/SelectFileDialog.java b/ui
          return mimeTypes;
      }
  
-@@ -1160,6 +1174,10 @@ public class SelectFileDialog implements WindowAndroid.IntentCallback, PhotoPick
+@@ -1155,6 +1169,10 @@ public class SelectFileDialog implements WindowAndroid.IntentCallback, PhotoPick
          return countAcceptTypesFor(superType) == mMimeTypes.size();
      }
  
